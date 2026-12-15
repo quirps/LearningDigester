@@ -16,7 +16,8 @@
         "Coach"
       ],
       "legendCount": 0,
-      "metaText": "p. 1 · \"We propose a new simple network architecture, the Transformer, based solely on attentio…\""
+      "metaText": "p. 1 · \"We propose a new simple network architecture, the Transformer, based solely on attentio…\"",
+      "breakpoints": 6
     },
     "desktopFullscreen": "ok",
     "zoom": {
@@ -26,19 +27,27 @@
       "widthReset": 780
     },
     "annotations": {
-      "marksOn": 69,
+      "marksOn": 75,
       "marksOff": 0,
-      "marksBack": 69
+      "marksBack": 75
     },
-    "fullView": {
-      "sideWidth": 1440,
-      "readerDisplay": "none",
-      "readerWidth": 1440,
-      "sideDisplay": "none"
+    "split": {
+      "sideBefore": 430,
+      "sideAfter": 594,
+      "ratioStored": 0.415,
+      "sideHidden": "none",
+      "readerFull": 1440,
+      "sideReopened": "flex",
+      "activeTabAfterMark": "Notes"
     },
     "tree": {
-      "nodes": 6,
-      "quickDigest": "QUICK DIGEST\n\nA lightweight local route from the paper's concept edges.\n\nParent: This is the destination node; its child",
+      "nodes": 7,
+      "nodesAfterComplete": 8,
+      "practiceAdded": true,
+      "points": 12,
+      "rootBefore": "Attention Is All You Need",
+      "rootAfter": "Attention Is All You Need",
+      "schema": "TAKEAWAY\n\nA sequence model built only from attention: faster to train, better BLEU, and the architectural ancestor of modern transformers.\n\nOBJECTIVE\n\nUnderstand Attention Is All You Need well enough to explain its centr",
       "sourceTab": "Neural Machine Translation by…",
       "optionalQuiz": 1
     }

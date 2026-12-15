@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Desktop smoke test: connects to the running Tauri WebView2 through the
-// remote-debugging port and verifies the stripped-down desktop essentials.
+// remote-debugging port and verifies the current desktop essentials.
 import { chromium } from "playwright-core";
 import { writeFile } from "node:fs/promises";
 
@@ -23,6 +23,7 @@ try {
   await page.reload({ waitUntil: "domcontentloaded" });
   await page.waitForSelector(".text-layer span", { timeout: 30_000 });
   await page.waitForFunction(() => document.querySelectorAll(".page-placeholder").length === 0, { timeout: 45_000 });
+  await page.waitForTimeout(500);
 
   report.steps.runtime = await page.evaluate(async () => ({
     url: location.href,
@@ -35,6 +36,7 @@ try {
     sideTabs: [...document.querySelectorAll(".side-tab")].map((el) => el.textContent?.trim()),
     legendCount: document.querySelectorAll(".legend").length,
     metaText: document.querySelector(".current-meta-text")?.textContent ?? "",
+    breakpoints: document.querySelectorAll(".hl-breakpoint").length,
   }));
   if (!report.steps.runtime.hasTauriInvoke) throw new Error("Tauri invoke bridge is not available.");
   if (JSON.stringify(report.steps.runtime.sideTabs) !== JSON.stringify(["Tree", "Notes", "Coach"])) {
@@ -56,7 +58,7 @@ try {
   });
   if (report.steps.desktopFullscreen !== "ok") throw new Error(`Desktop fullscreen failed: ${report.steps.desktopFullscreen}`);
 
-  // Real zoom check: page width must change, not just the label.
+  // Zoom resizes the actual PDF page.
   const widthBefore = (await page.locator(".pdf-page").first().boundingBox()).width;
   await page.keyboard.press("Control++");
   await page.waitForTimeout(500);
@@ -86,35 +88,47 @@ try {
   report.steps.annotations = { marksOn, marksOff, marksBack };
   if (!(marksOn > 0 && marksOff === 0 && marksBack === marksOn)) throw new Error("Alt+T annotation toggle failed.");
 
-  // Full view for either pane.
-  await page.locator('button[aria-label="Tree panel full view"]').click();
-  await page.waitForTimeout(350);
-  const sideFull = await page.locator(".side-pane").boundingBox();
-  const readerDisplay = await page.locator(".reader-pane").evaluate((el) => getComputedStyle(el).display);
-  await page.locator('button[aria-label="Reader full view"]').click();
-  await page.waitForTimeout(350);
+  // Slider resizes the split and persists; double-arrow collapses/expands.
+  const sideBefore = (await page.locator(".side-pane").boundingBox()).width;
+  const resizer = page.locator(".pane-resizer");
+  const rb = await resizer.boundingBox();
+  await page.mouse.move(rb.x + rb.width / 2, rb.y + rb.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(rb.x - 160, rb.y + rb.height / 2, { steps: 8 });
+  await page.mouse.up();
+  await page.waitForTimeout(300);
+  const sideAfter = (await page.locator(".side-pane").boundingBox()).width;
+  await page.locator('button[aria-label="Collapse side panel"]').click();
+  await page.waitForTimeout(300);
+  const sideHidden = await page.locator(".side-pane").evaluate((el) => getComputedStyle(el).display);
   const readerFull = await page.locator(".reader-pane").boundingBox();
-  const sideDisplay = await page.locator(".side-pane").evaluate((el) => getComputedStyle(el).display);
-  report.steps.fullView = {
-    sideWidth: Math.round(sideFull?.width ?? 0),
-    readerDisplay,
-    readerWidth: Math.round(readerFull?.width ?? 0),
-    sideDisplay,
+  // Hotlink: clicking a mark re-opens the side panel on Notes.
+  await page.locator(".hl").first().click();
+  await page.waitForTimeout(350);
+  const sideReopened = await page.locator(".side-pane").evaluate((el) => getComputedStyle(el).display);
+  const activeTabAfterMark = await page.locator(".side-tab.is-on").innerText();
+  report.steps.split = {
+    sideBefore: Math.round(sideBefore),
+    sideAfter: Math.round(sideAfter),
+    ratioStored: await page.evaluate(() => JSON.parse(localStorage.getItem("ld.viewprefs.v1") || "{}").sidebarRatio),
+    sideHidden,
+    readerFull: Math.round(readerFull?.width ?? 0),
+    sideReopened,
+    activeTabAfterMark,
   };
-  if (readerDisplay !== "none" || (sideFull?.width ?? 0) < 1300) throw new Error("Side panel did not take full view.");
-  if (sideDisplay !== "none" || (readerFull?.width ?? 0) < 1300) throw new Error("Reader did not take full view.");
+  if (!(sideAfter > sideBefore + 80)) throw new Error("Splitter drag did not widen the side panel.");
+  if (sideHidden !== "none" || (readerFull?.width ?? 0) < 1400) throw new Error("Collapse did not give reader full width.");
+  if (sideReopened === "none" || activeTabAfterMark !== "Notes") throw new Error("Mark click did not hotlink/open Notes.");
 
-  // Quick tree + source deep-link check in full side view.
-  await page.locator('button[aria-label="Tree panel full view"]').click();
+  // Tree root stays fixed; node click opens source; schema digest is clear.
+  await page.locator(".side-tab", { hasText: "Tree" }).click();
   await page.waitForSelector(".tree-panel", { timeout: 10000 });
-  await page.waitForFunction(
-    () => [...document.querySelectorAll(".tree-node-meta")].some((n) => (n.textContent || "").includes("saved offline")),
-    null,
-    { timeout: 90_000 },
-  );
-  const externalNode = page.locator(".tree-node", { hasText: "saved offline" }).first();
-  await externalNode.scrollIntoViewIfNeeded();
-  await externalNode.click();
+  await page.waitForTimeout(500);
+  const rootBefore = await page.locator(".tree-head h4").innerText();
+  const schema = await page.locator(".tree-schema").innerText();
+  const gapNode = page.locator('.tree-node[data-node-id="gap-0"]');
+  await gapNode.scrollIntoViewIfNeeded();
+  await gapNode.click();
   await page.waitForFunction(
     () => {
       const tab = document.querySelector(".reader-tab.is-on")?.textContent || "";
@@ -123,14 +137,30 @@ try {
     null,
     { timeout: 90_000 },
   );
+  await page.waitForTimeout(400);
+  const rootAfter = await page.locator(".tree-head h4").innerText();
+  const nodesBeforeComplete = await page.locator(".tree-node").count();
+  await page.locator(".tree-focus-actions .btn", { hasText: "Complete" }).click();
+  await page.waitForTimeout(500);
+  const nodesAfterComplete = await page.locator(".tree-node").count();
   report.steps.tree = {
-    nodes: await page.locator(".tree-node").count(),
-    quickDigest: (await page.locator(".tree-quick-digest").innerText()).slice(0, 120),
+    nodes: nodesBeforeComplete,
+    nodesAfterComplete,
+    practiceAdded: (await page.locator('.tree-node[data-node-id^="practice-"]').count()) > 0,
+    points: await page.evaluate(() => JSON.parse(localStorage.getItem("ld.memory.v1") || "{}").rewards?.points ?? 0),
+    rootBefore,
+    rootAfter,
+    schema: schema.slice(0, 220),
     sourceTab: await page.locator(".reader-tab.is-on").innerText(),
     optionalQuiz: await page.locator(".tree-quiz").count(),
   };
-  await page.locator('button[aria-label="Reader full view"]').click();
-  await page.waitForTimeout(300);
+  if (rootBefore !== rootAfter) throw new Error(`Clicking a node changed the root: ${rootBefore} -> ${rootAfter}`);
+  if (!schema.includes("TAKEAWAY") || !schema.includes("OBJECTIVE")) {
+    throw new Error("Tree focus card did not show the schema digest.");
+  }
+  if (!(nodesAfterComplete > nodesBeforeComplete) || !report.steps.tree.practiceAdded) {
+    throw new Error("Completing a node did not add a dynamic practice exercise.");
+  }
 } catch (err) {
   report.failure = String(err?.stack || err);
 } finally {

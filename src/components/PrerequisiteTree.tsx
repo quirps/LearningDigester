@@ -80,8 +80,10 @@ interface TreeNode {
   label: string;
   kind: NodeKind;
   summary: string;
-  quickDigest: string;
+  takeaway: string;
+  objective: string;
   connection: string;
+  prompt: string;
   difficulty: Difficulty;
   estimatedMinutes: number;
   points: number;
@@ -148,7 +150,7 @@ function slugify(value: string): string {
   );
 }
 
-function buildTree(path: LearningPath, digest: Digest): TreeGraph {
+function buildTree(path: LearningPath, digest: Digest, memory: LongTermMemory): TreeGraph {
   const nodes: Record<string, TreeNode> = {};
   const rootId = "target";
   const targetSource = resolveConceptSource(path.target, digest);
@@ -158,8 +160,10 @@ function buildTree(path: LearningPath, digest: Digest): TreeGraph {
     label: path.target,
     kind: "target",
     summary: path.whyItMatters,
-    quickDigest: path.whyItMatters,
-    connection: "This is the destination node; its children are the prerequisites to digest first.",
+    takeaway: digest.summary.oneLine,
+    objective: path.whyItMatters,
+    connection: `Root objective for ${digest.title}`,
+    prompt: "Explain the paper's central claim in one sentence.",
     difficulty: targetDifficulty,
     estimatedMinutes: 3,
     points: 0,
@@ -184,10 +188,10 @@ function buildTree(path: LearningPath, digest: Digest): TreeGraph {
       label: gap.concept,
       kind: "gap",
       summary: gap.bridge,
-      quickDigest:
-        gap.quickDigest ??
-        `${source.snippet ?? gap.bridge} Goal here: ${gap.whyNeeded}`,
+      takeaway: gap.bridge || gap.quickDigest || source.snippet || gap.concept,
+      objective: gap.whyNeeded || gap.quickDigest || source.snippet || gap.concept,
       connection: gap.connection ?? gap.whyNeeded,
+      prompt: gap.firstStep || gap.checkQuestion,
       difficulty,
       estimatedMinutes: gap.estimatedMinutes ?? (difficulty === "hard" ? 8 : difficulty === "medium" ? 5 : 3),
       points: weightedPoints("gap", difficulty),
@@ -214,8 +218,10 @@ function buildTree(path: LearningPath, digest: Digest): TreeGraph {
       label: step.title,
       kind: "step",
       summary: step.goal,
-      quickDigest: step.quickDigest ?? `${step.goal} Do: ${step.activity}`,
+      takeaway: step.goal || step.quickDigest || step.title,
+      objective: step.goal || step.quickDigest || step.title,
       connection: step.connection ?? `Practice that supports ${path.target}.`,
+      prompt: step.activity || step.proof,
       difficulty,
       estimatedMinutes: step.estimatedMinutes ?? (difficulty === "hard" ? 7 : difficulty === "medium" ? 5 : 3),
       points: weightedPoints("step", difficulty),
@@ -286,6 +292,33 @@ function buildTree(path: LearningPath, digest: Digest): TreeGraph {
   for (const node of [...gapNodes, ...stepNodes]) {
     if (node.parentId && nodes[node.parentId]) nodes[node.parentId].childrenIds.push(node.id);
     else nodes[rootId].childrenIds.push(node.id);
+  }
+
+  const baseNodes = [...gapNodes, ...stepNodes];
+  for (const baseNode of baseNodes) {
+    if (!memory.rewards.completed[`${path.id}:${baseNode.id}`]) continue;
+    const practiceId = `practice-${baseNode.id}`;
+    const difficulty: Difficulty = "hard";
+    const paletteIndex = (baseNode.paletteIndex + 2) % PALETTE.length;
+    nodes[practiceId] = {
+      id: practiceId,
+      label: `Apply: ${baseNode.label}`,
+      kind: "step",
+      summary: `Apply ${baseNode.label}.`,
+      takeaway: `Use ${baseNode.label} in a fresh example.`,
+      objective: `Demonstrate ${baseNode.label} with a quick calculation or discussion.`,
+      connection: `Follow-up to ${baseNode.label}.`,
+      prompt: `Try one fresh example or explain ${baseNode.label} without looking.`,
+      difficulty,
+      estimatedMinutes: 5,
+      points: weightedPoints("step", difficulty),
+      source: baseNode.source,
+      parentId: baseNode.id,
+      childrenIds: [],
+      palette: PALETTE[paletteIndex],
+      paletteIndex,
+    };
+    baseNode.childrenIds.push(practiceId);
   }
 
   return { rootId, nodes, order: Object.keys(nodes) };
@@ -451,7 +484,10 @@ export function PrerequisiteTree({
   } | null>(null);
   const panRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null);
 
-  const tree = useMemo(() => buildTree(currentPath, digest), [currentPath, digest]);
+  const tree = useMemo(
+    () => buildTree(currentPath, digest, memory),
+    [currentPath, digest, memory.rewards.completed],
+  );
   const canvasSize = useMemo(() => {
     let maxX = 0;
     let maxY = 0;
@@ -472,6 +508,31 @@ export function PrerequisiteTree({
     canvasSizeRef.current = canvasSize;
   }, [canvasSize]);
 
+  useEffect(() => {
+    setPositions((prev) => {
+      const missing = tree.order.filter((id) => !prev[id]);
+      if (!missing.length) return prev;
+      const fallback = defaultPositions(tree);
+      const next = { ...prev };
+      for (const id of missing) {
+        const node = tree.nodes[id];
+        const parentNode = node.parentId ? tree.nodes[node.parentId] : null;
+        const parentPos = node.parentId ? next[node.parentId] : undefined;
+        if (parentNode && parentPos && node.parentId !== "target") {
+          const pDim = nodeDims(parentNode.kind);
+          const dim = nodeDims(node.kind);
+          next[id] = {
+            x: Math.min(canvasSizeRef.current.w - dim.w - 8, parentPos.x + pDim.w + 28),
+            y: Math.min(canvasSizeRef.current.h - dim.h - 8, parentPos.y + 16),
+          };
+        } else {
+          next[id] = fallback[id] ?? { x: 40, y: 40 };
+        }
+      }
+      return next;
+    });
+  }, [tree]);
+
   const fitView = useCallback(() => {
     const viewport = viewportRef.current;
     if (!viewport) return;
@@ -485,14 +546,14 @@ export function PrerequisiteTree({
 
   const applyTreeState = useCallback(
     (nextPath: LearningPath, nextPositions?: PosMap, nextFocus?: string) => {
-      const built = buildTree(nextPath, digest);
+      const built = buildTree(nextPath, digest, memory);
       const defaultPos = defaultPositions(built);
       setCurrentPath(nextPath);
       setPositions(nextPositions ?? loadLayout(nextPath.id, defaultPos));
       setFocusedId(nextFocus ?? "target");
       window.setTimeout(fitView, 50);
     },
-    [digest, fitView],
+    [digest, fitView, memory],
   );
 
   // Reset when the root path prop changes (new generated path / local fallback target).
@@ -511,7 +572,7 @@ export function PrerequisiteTree({
 
   useEffect(() => {
     if (!positions || Object.keys(positions).length === 0) {
-      const built = buildTree(currentPath, digest);
+      const built = buildTree(currentPath, digest, memory);
       setPositions(loadLayout(currentPath.id, defaultPositions(built)));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1011,18 +1072,6 @@ export function PrerequisiteTree({
                 <strong className="tree-node-label">{node.label}</strong>
                 <span className="tree-node-meta">
                   <span className={`tree-node-diff diff-${node.difficulty}`}>{node.difficulty}</span>
-                  {" · "}
-                  {status === "cached" ? (
-                    <>
-                      <Download size={10} /> saved offline
-                    </>
-                  ) : status === "error" ? (
-                    "source link"
-                  ) : status === "loading" ? (
-                    "downloading…"
-                  ) : (
-                    "bundled"
-                  )}
                 </span>
               </div>
             );
@@ -1049,107 +1098,18 @@ export function PrerequisiteTree({
       {focused && (
         <div className="tree-focus" style={{ borderColor: focused.palette.solid }}>
           <div className="tree-focus-top">
-            <span className="tree-node-kind" style={{ color: focused.palette.text }}>
-              {focused.kind === "target" ? <Target size={12} /> : focused.kind === "step" ? <ListChecks size={12} /> : <GitBranch size={12} />}
-              {focused.kind === "target" ? "Destination" : focused.kind === "step" ? "Practice step" : "Prerequisite"}
-            </span>
-            <span className={`tree-source-status status-${focusedSourceStatus}`}>
-              {focusedSourceStatus === "cached" ? "saved offline" : focusedSourceStatus === "loading" ? "downloading…" : focusedSourceStatus === "error" ? "download failed" : "bundled"}
-            </span>
-          </div>
-          <h4>{focused.label}</h4>
-          <div className="tree-focus-badges">
-            <span className={`quiz-difficulty diff-${focused.difficulty}`}>{focused.difficulty}</span>
-            {focused.points > 0 && <span className="tree-focus-pts">+{focused.points} pts</span>}
-            <span className="tree-focus-time">~{focused.estimatedMinutes} min</span>
-          </div>
-          <div className="tree-quick-digest">
-            <span>Quick digest</span>
-            <p>{focused.quickDigest}</p>
-            <p className="tree-connection">
-              <strong>Parent{parent ? ` (${parent.label})` : ""}:</strong> {focused.connection}
-            </p>
-          </div>
-          {children.length > 0 && (
-            <div className="tree-children-first">
-              <span>Digest first</span>
-              <div className="tree-child-chips">
-                {children.map((child) => (
-                  <button
-                    key={child.id}
-                    type="button"
-                    className="tree-child-chip"
-                    style={{ borderColor: child.palette.solid }}
-                    onClick={() => focusNode(child.id)}
-                  >
-                    {child.label} <small>+{child.points}</small>
-                  </button>
-                ))}
-              </div>
+            <h4>{focused.label}</h4>
+            <div className="tree-focus-badges">
+              <span className={`quiz-difficulty diff-${focused.difficulty}`}>{focused.difficulty}</span>
+              {focused.points > 0 && <span className="tree-focus-pts">+{focused.points} pts</span>}
             </div>
-          )}
-          {focused.gap && (
-            <div className="tree-focus-prompt">
-              <span>Try</span> {focused.gap.firstStep}
-            </div>
-          )}
-          {focused.step && (
-            <div className="tree-focus-prompt">
-              <span>Do</span> {focused.step.activity}
-            </div>
-          )}
-
-          <div className="tree-local-nav" aria-label="Traverse local nodes">
-            <button
-              type="button"
-              className="tree-nav-btn"
-              disabled={!parent}
-              onClick={() => parent && focusNode(parent.id)}
-            >
-              <ArrowLeft size={12} /> Parent{parent ? `: ${parent.label}` : ""}
-            </button>
-            <div className="tree-nav-side">
-              <button
-                type="button"
-                className="tree-nav-btn"
-                disabled={!prevSibling}
-                title={prevSibling?.label}
-                onClick={() => prevSibling && focusNode(prevSibling.id)}
-              >
-                <ChevronLeft size={12} /> Prev sibling
-              </button>
-              <button
-                type="button"
-                className="tree-nav-btn"
-                disabled={!nextSibling}
-                title={nextSibling?.label}
-                onClick={() => nextSibling && focusNode(nextSibling.id)}
-              >
-                Next sibling <ChevronRight size={12} />
-              </button>
-            </div>
-            <button
-              type="button"
-              className="tree-nav-btn"
-              disabled={!children.length}
-              onClick={() => children[0] && focusNode(children[0].id)}
-            >
-              <ArrowRight size={12} /> Child{children.length ? `: ${children[0].label}` : ""}
-            </button>
           </div>
-
-          <div className="tree-focus-source">
-            <span>
-              Source: <strong>{focused.source.title}</strong>
-              {focused.source.page ? ` · p. ${focused.source.page}` : ""}
-            </span>
-            {focusedSourceStatus === "error" && (
-              <button type="button" className="btn btn-ghost btn-sm" onClick={() => void downloadLinkedSource(focused.source)}>
-                <Download size={13} /> Retry download
-              </button>
-            )}
+          <div className="tree-schema">
+            <div><span>Takeaway</span><p>{focused.takeaway}</p></div>
+            <div><span>Objective</span><p>{focused.objective}</p></div>
+            {parent && <div><span>Connects</span><p>{focused.connection}</p></div>}
+            <div><span>Try</span><p>{focused.prompt}</p></div>
           </div>
-
           <div className="tree-focus-actions">
             {focused.kind !== "target" && (
               <button
@@ -1159,30 +1119,27 @@ export function PrerequisiteTree({
                 onClick={markFocusedComplete}
               >
                 <CheckCircle2 size={14} />
-                {isComplete(focused) ? "Completed" : `Mark complete (+${focused.points})`}
+                {isComplete(focused) ? "Completed" : `Complete (+${focused.points})`}
               </button>
             )}
             <button type="button" className="btn btn-ghost btn-sm" onClick={() => openNodeSource(focused)}>
-              <ArrowRight size={13} /> Open source
+              <ArrowRight size={13} /> Source
             </button>
             <button type="button" className="btn btn-ghost btn-sm" disabled={growing} onClick={() => void growSubtree(focused)}>
-              <GitBranch size={13} /> {growing ? "Growing…" : "Grow subtree"}
+              <GitBranch size={13} /> {growing ? "Growing…" : "Grow"}
             </button>
             <button
               type="button"
               className="btn btn-ghost btn-sm"
               onClick={() =>
                 onOpenCoach(
-                  `I am focused on the prerequisite "${focused.label}" in my tree for "${currentPath.target}". ${focused.summary} ${focused.gap?.firstStep ?? ""} Coach me through this node with one concrete example.`,
+                  `Focused on "${focused.label}" in my tree for "${currentPath.target}". ${focused.prompt} Coach me through it with one example.`,
                 )
               }
             >
-              <Sparkles size={13} /> Coach me
+              <Sparkles size={13} /> Coach
             </button>
           </div>
-          {focusedSourceStatus === "loading" && (
-            <p className="tree-save-note">Saving a local copy of this source for reliable offline return…</p>
-          )}
         </div>
       )}
 

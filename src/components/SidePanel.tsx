@@ -1,6 +1,6 @@
 ﻿import { useEffect, useState } from "react";
 import { Compass, MessageSquare, Sparkles, X } from "lucide-react";
-import type { Annotation, Digest, LearningPath, SideTab } from "../types";
+import type { Annotation, Breakpoint, Digest, LearningPath, SideTab } from "../types";
 import type { CurrentTextMeta } from "../lib/context";
 import type { SourceLink } from "../lib/sources";
 import { KIND_META } from "../lib/labels";
@@ -52,7 +52,7 @@ interface SidePanelProps {
   onOpenSource: (source: SourceLink, jump?: { page?: number; quote?: string; label?: string }) => void;
   onCompleteNode: (info: { treeId: string; nodeId: string; label: string; points: number }) => void;
   onQuizResult: (info: { key: string; difficulty: string; correct: boolean; points: number }) => void;
-  onActivate?: () => void;
+  onBreakpoints?: (breakpoints: Breakpoint[]) => void;
 }
 
 const TABS: { id: SideTab; label: string; icon: typeof Compass }[] = [
@@ -92,7 +92,7 @@ export function SidePanel({
   onOpenSource,
   onCompleteNode,
   onQuizResult,
-  onActivate,
+  onBreakpoints,
 }: SidePanelProps) {
   const [askQuestion, setAskQuestion] = useState("");
   const [ask, setAsk] = useState<AskState | null>(null);
@@ -141,7 +141,7 @@ export function SidePanel({
   const askMatches = activeAnnotation && ask?.forId === activeAnnotation.id ? ask : null;
 
   return (
-    <aside className="side-pane" aria-label="Digest workspace" onClickCapture={onActivate}>
+    <aside className="side-pane" aria-label="Digest workspace">
       <nav className="side-tabs" role="tablist" aria-label="Views">
         {TABS.map(({ id, label, icon: Icon }) => (
           <button
@@ -179,6 +179,7 @@ export function SidePanel({
             onOpenSource={onOpenSource}
             onCompleteNode={onCompleteNode}
             onQuizResult={onQuizResult}
+            onBreakpoints={onBreakpoints}
           />
         )}
 

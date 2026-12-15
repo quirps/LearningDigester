@@ -2,7 +2,8 @@
 
 - **Date:** 2026-12-15
 - **Repo:** https://github.com/quirps/LearningDigester (pushed to `main`)
-- **Installer (latest):** https://github.com/quirps/LearningDigester/releases/tag/v0.1.5 (prerelease; unsigned; SHA-256 `CB62C69521E6556C73CD33B0179FC7C6CB04D0721C4894A7DEA3526434268E04`)
+- **Installer (latest):** https://github.com/quirps/LearningDigester/releases/tag/v0.1.6 (prerelease; unsigned; SHA-256 `6D4E5E94EB118F69D4D8C27CA2E17548A85FBBF1AC00E14DC1AC499A93A9760D`)
+- **Installer (v0.1.5):** https://github.com/quirps/LearningDigester/releases/tag/v0.1.5 (prerelease; unsigned; SHA-256 `CB62C69521E6556C73CD33B0179FC7C6CB04D0721C4894A7DEA3526434268E04`)
 - **Installer (v0.1.4):** https://github.com/quirps/LearningDigester/releases/tag/v0.1.4 (prerelease; unsigned; SHA-256 `39C6818392D4D8B592EBB6BBD072ECF84EDA6C836EACFC8DB92F5998D93AED1B`)
 - **Installer (v0.1.3):** https://github.com/quirps/LearningDigester/releases/tag/v0.1.3 (prerelease; unsigned; SHA-256 `60EFA8A535A313C63CB92116795E1D4D217E9697DBB0C276193EA4FAEC94672B`)
 - **Installer (v0.1.2):** https://github.com/quirps/LearningDigester/releases/tag/v0.1.2 (prerelease; unsigned; SHA-256 `48B2B6BF57EF9DAA617F1DFE1BCACF91A71517BC5E32499693198CA04C1D61BF`)
@@ -16,6 +17,18 @@
   - API + local models eventually; **DeepSeek is the initial default**, OpenRouter is the fallback. No keys were present in the session environment or stored in the repo.
   - Pilot source: original *Attention Is All You Need* PDF (arXiv:1706.03762), then iterate.
   - License: MIT. Push directly to `main`.
+
+## Follow-up session — splitter sidebar, stable objective tree, breakpoint annotations, dynamic exercises (2026-12-15 v0.1.6)
+
+### Implemented and verified (desktop app)
+
+- **Sidebar double-arrow + draggable split:** topbar double-chevron (`ChevronsLeft/Right`) opens/collapses the side panel; when both panes are open a draggable 8px `.pane-resizer` splitter sets the ratio, persisted in `ld.viewprefs.v1` (`sidebarRatio`). Verified desktop side 430px -> 594px after drag (ratio 0.415 stored); collapse hides side and reader fills 1440px. Clicking panes no longer auto-collapses; actions hotlink-open the sidebar on the relevant tab (mark -> Notes, coach/breakpoint -> Coach) via `openSideTab`.
+- **Stable objective root:** tree target is now fixed to the corpus/objective (`digest.title`) from `JourneyPanel` local fallback (`local-<digestId>-objective`) and AI path (`target` overridden to digest title); opening source nodes no longer changes the root. Verified root before/after node/source click both "Attention Is All You Need".
+- **Simple schema focus card:** bottom card reduced to `Takeaway`, `Objective`, optional `Connects`, `Try` rows plus difficulty/points and 4 compact actions (Complete / Source / Grow / Coach). Removed children chips/local-nav/source-status/verbose blocks. Root schema uses digest one-line takeaway + objective.
+- **Breakpoint annotations:** `Breakpoint` type + `breakpointType` (`discussion|calculation|exercise|check`) on path nodes; Journey derives breakpoints from nodes linked to main-paper quotes and passes to App/PdfReader. PDF renders `.hl-breakpoint` markers (hover shows prompt); clicking a breakpoint hotlinks open Coach on that prompt. Verified 6 breakpoints on default objective; `Alt+T` hides/shows all marks including breakpoints.
+- **Dynamic tree growth + points:** positive coach feedback awards points (`got-it` +5, `helped` +3); completing a prerequisite node adds a dynamic `Apply: <node>` practice exercise node (hard, +14 pts) with schema takeaway/objective/try. Verified completing gap-0 added `practice-gap-0` (nodes 7 -> 8) and awarded +12 pts.
+- **Build/version:** bumped to `0.1.6`; `learning-digester.exe` SHA-256 `7213097E86775226A691AB4B5A2EDD10B083369113BA46255A5936FB4A17207C`; NSIS installer 6,792,622 bytes SHA-256 `6D4E5E94EB118F69D4D8C27CA2E17548A85FBBF1AC00E14DC1AC499A93A9760D`.
+- **Desktop smoke passed:** tabs Tree/Notes/Coach, no legend, compact meta, 6 breakpoints, fullscreen command ok, zoom 780->858->780, annotations 75->0->75, splitter 430->594 + collapse/hotlink Notes, tree root stable, schema TAKEAWAY/OBJECTIVE, source deep link, dynamic practice node, optional quiz, 0 console/page errors.
 
 ## Follow-up session — desktop-only declutter + full-view panes + real zoom fix (2026-12-15 v0.1.5)
 

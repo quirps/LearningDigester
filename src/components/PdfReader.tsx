@@ -20,7 +20,7 @@ import {
   Wand2,
   X,
 } from "lucide-react";
-import type { Annotation, Digest } from "../types";
+import type { Annotation, Breakpoint, Digest } from "../types";
 import { computeHighlightRects, type HighlightRect } from "../lib/anchors";
 import { KIND_META } from "../lib/labels";
 import { metaTagText, shortenText, type CurrentTextMeta } from "../lib/context";
@@ -78,6 +78,7 @@ interface PdfPageProps {
   onMetaChange: (meta: CurrentTextMeta) => void;
   onPageContextMenu: (meta: CurrentTextMeta, x: number, y: number) => void;
   onContextAction: (action: string, meta: CurrentTextMeta) => void;
+  onBreakpointClick?: (id: string) => void;
 }
 
 function PdfPage({
@@ -93,6 +94,7 @@ function PdfPage({
   onMetaChange,
   onPageContextMenu,
   onContextAction,
+  onBreakpointClick,
 }: PdfPageProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const surfaceRef = useRef<HTMLDivElement>(null);
@@ -439,7 +441,8 @@ function PdfPage({
                 onBlur={() => setHover(null)}
                 onClick={() => {
                   setHover(null);
-                  if (a.id !== "__focus-link") onSelectAnnotation(a.id);
+                  if (a.id.startsWith("__bp-")) onBreakpointClick?.(a.id);
+                  else if (a.id !== "__focus-link") onSelectAnnotation(a.id);
                 }}
               />
             );
@@ -548,6 +551,8 @@ export interface PdfReaderProps {
   focusPage?: number;
   focusLabel?: string;
   zoom?: number;
+  breakpoints?: Breakpoint[];
+  onBreakpointClick?: (id: string) => void;
   onSelectAnnotation: (id: string) => void;
   onVisiblePage: (page: number) => void;
   onNumPages?: (pages: number) => void;
@@ -585,6 +590,8 @@ export function PdfReader({
   focusPage,
   focusLabel,
   zoom = 1,
+  breakpoints = [],
+  onBreakpointClick,
   onSelectAnnotation,
   onVisiblePage,
   onNumPages,
@@ -607,24 +614,42 @@ export function PdfReader({
   const [menu, setMenu] = useState<{ x: number; y: number; meta: CurrentTextMeta } | null>(null);
 
   const displayAnnotations = useMemo(() => {
-    if (!focusQuote) return annotations;
-    const pageNum = focusPage ?? initialPage;
-    const synthetic: Annotation = {
-      id: "__focus-link",
-      page: pageNum,
-      anchor: focusQuote,
-      kind: "context",
-      importance: 3,
-      title: focusLabel ? `Linked snippet: ${focusLabel}` : "Linked source snippet",
-      note: focusLabel
-        ? `Deep link from the prerequisite tree for ${focusLabel}.`
-        : "Deep-linked snippet from the prerequisite tree.",
-      why: "This is the exact passage that fills the prerequisite gap.",
-      concepts: [],
-      confidence: "from-paper",
-    };
-    return [...annotations, synthetic];
-  }, [annotations, focusQuote, focusPage, focusLabel, initialPage]);
+    let result = [...annotations];
+    if (breakpoints.length) {
+      const breakpointAnnotations: Annotation[] = breakpoints.map((bp) => ({
+        id: `__bp-${bp.id}`,
+        page: bp.page,
+        anchor: bp.quote,
+        kind: "breakpoint",
+        importance: 2,
+        title: `${bp.kind}: ${bp.label}`,
+        note: bp.prompt,
+        why: "Pause here and work this subtarget.",
+        concepts: [],
+        confidence: "from-paper",
+      }));
+      result = [...result, ...breakpointAnnotations];
+    }
+    if (focusQuote) {
+      const pageNum = focusPage ?? initialPage;
+      const synthetic: Annotation = {
+        id: "__focus-link",
+        page: pageNum,
+        anchor: focusQuote,
+        kind: "context",
+        importance: 3,
+        title: focusLabel ? `Linked snippet: ${focusLabel}` : "Linked source snippet",
+        note: focusLabel
+          ? `Deep link from the prerequisite tree for ${focusLabel}.`
+          : "Deep-linked snippet from the prerequisite tree.",
+        why: "This is the exact passage that fills the prerequisite gap.",
+        concepts: [],
+        confidence: "from-paper",
+      };
+      result = [...result, synthetic];
+    }
+    return result;
+  }, [annotations, breakpoints, focusQuote, focusPage, focusLabel, initialPage]);
 
   useEffect(() => {
     let cancelled = false;
@@ -879,6 +904,7 @@ export function PdfReader({
                 onMetaChange={onMetaChange}
                 onPageContextMenu={(meta, x, y) => setMenu({ meta, x, y })}
                 onContextAction={onContextAction}
+                onBreakpointClick={onBreakpointClick}
               />
             ))}
             <footer className="reader-end" style={{ width: Math.round(BASE_PAGE_WIDTH * zoom) }}>

@@ -1,25 +1,21 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
-  Compass,
+  ChevronsLeft,
+  ChevronsRight,
   Eye,
   EyeOff,
   Filter,
   Maximize2,
   Minimize2,
-  PanelLeftClose,
-  PanelLeftOpen,
-  PanelRightClose,
-  PanelRightOpen,
   RotateCcw,
   Settings,
-  Sparkles,
   Tag,
   X,
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
-import type { Digest, LearningPath, QuizQuestion, SideTab } from "./types";
+import type { Breakpoint, Digest, LearningPath, QuizQuestion, SideTab } from "./types";
 import { PdfReader } from "./components/PdfReader";
 import { SidePanel } from "./components/SidePanel";
 import { SettingsModal } from "./components/SettingsModal";
@@ -127,27 +123,28 @@ function compactMetaText(meta: CurrentTextMeta | null): string {
 interface ViewPrefs {
   zoom: number;
   showAnnotations: boolean;
-  readerCollapsed: boolean;
-  sideCollapsed: boolean;
+  sidebarCollapsed: boolean;
+  sidebarRatio: number;
 }
 
 function loadViewPrefs(): ViewPrefs {
   const fallback: ViewPrefs = {
     zoom: 1,
     showAnnotations: true,
-    readerCollapsed: false,
-    sideCollapsed: false,
+    sidebarCollapsed: false,
+    sidebarRatio: 0.3,
   };
   try {
     const raw = localStorage.getItem(VIEW_PREFS_KEY);
     if (!raw) return fallback;
-    const parsed = JSON.parse(raw) as Partial<ViewPrefs>;
+    const parsed = JSON.parse(raw) as Partial<ViewPrefs> & { sideCollapsed?: boolean };
     const zoom = typeof parsed.zoom === "number" && Number.isFinite(parsed.zoom) ? parsed.zoom : 1;
+    const ratio = typeof parsed.sidebarRatio === "number" && Number.isFinite(parsed.sidebarRatio) ? parsed.sidebarRatio : 0.3;
     return {
       zoom: Math.max(0.5, Math.min(2.2, Math.round(zoom * 100) / 100)),
       showAnnotations: parsed.showAnnotations !== false,
-      readerCollapsed: Boolean(parsed.readerCollapsed),
-      sideCollapsed: Boolean(parsed.sideCollapsed),
+      sidebarCollapsed: Boolean(parsed.sidebarCollapsed ?? parsed.sideCollapsed),
+      sidebarRatio: Math.max(0.18, Math.min(0.68, Math.round(ratio * 1000) / 1000)),
     };
   } catch {
     return fallback;
@@ -227,12 +224,14 @@ export default function App() {
   const [readerNonce, setReaderNonce] = useState(0);
   const [scrollRestore, setScrollRestore] = useState<number | undefined>(undefined);
   const [focusJump, setFocusJump] = useState<ReaderJump | null>(null);
-  const [paneFocus, setPaneFocus] = useState<"reader" | "sidebar">("reader");
   const [readerZoom, setReaderZoom] = useState(() => loadViewPrefs().zoom);
   const [showAnnotations, setShowAnnotations] = useState(() => loadViewPrefs().showAnnotations);
-  const [readerCollapsed, setReaderCollapsed] = useState(() => loadViewPrefs().readerCollapsed);
-  const [sideCollapsed, setSideCollapsed] = useState(() => loadViewPrefs().sideCollapsed);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => loadViewPrefs().sidebarCollapsed);
+  const [sidebarRatio, setSidebarRatio] = useState(() => loadViewPrefs().sidebarRatio);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [breakpoints, setBreakpoints] = useState<Breakpoint[]>([]);
+  const workspaceRef = useRef<HTMLDivElement>(null);
+  const resizingRef = useRef<{ left: number; width: number } | null>(null);
   const liveScrollTopRef = useRef(0);
   const scrollPersistTimerRef = useRef<number | null>(null);
   const placeStoreRef = useRef<Record<string, PlaceSnapshot>>({});
@@ -465,14 +464,14 @@ export default function App() {
         JSON.stringify({
           zoom: readerZoom,
           showAnnotations,
-          readerCollapsed,
-          sideCollapsed,
+          sidebarCollapsed,
+          sidebarRatio,
         } satisfies ViewPrefs),
       );
     } catch {
       // View preferences are non-critical.
     }
-  }, [readerZoom, showAnnotations, readerCollapsed, sideCollapsed]);
+  }, [readerZoom, showAnnotations, sidebarCollapsed, sidebarRatio]);
 
   function changeZoom(delta: number) {
     setReaderZoom((prev) => Math.max(0.5, Math.min(2.2, Math.round((prev + delta) * 100) / 100)));
@@ -482,15 +481,76 @@ export default function App() {
     setShowAnnotations((prev) => !prev);
   }
 
-  function focusPane(pane: "reader" | "sidebar") {
-    setPaneFocus(pane);
-    if (pane === "reader") {
-      setReaderCollapsed(false);
-      setSideCollapsed(true);
-    } else {
-      setReaderCollapsed(true);
-      setSideCollapsed(false);
+  function toggleSidebar() {
+    setSidebarCollapsed((prev) => !prev);
+  }
+
+  function openSideTab(nextTab: SideTab) {
+    setSidebarCollapsed(false);
+    setTab(nextTab);
+  }
+
+  function handleResizePointerDown(event: React.PointerEvent<HTMLDivElement>) {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    const rect = workspaceRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    resizingRef.current = { left: rect.left, width: rect.width };
+    (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+  }
+
+  function handleResizePointerMove(event: React.PointerEvent<HTMLDivElement>) {
+    const info = resizingRef.current;
+    if (!info || !info.width) return;
+    const raw = (info.left + info.width - event.clientX) / info.width;
+    const minSidebar = Math.min(0.5, 280 / info.width);
+    const minReader = Math.min(0.5, 340 / info.width);
+    const next = Math.max(minSidebar, Math.min(1 - minReader, raw));
+    setSidebarRatio(Math.round(next * 1000) / 1000);
+  }
+
+  function handleResizePointerUp(event: React.PointerEvent<HTMLDivElement>) {
+    if (!resizingRef.current) return;
+    resizingRef.current = null;
+    try {
+      (event.currentTarget as HTMLElement).releasePointerCapture(event.pointerId);
+    } catch {
+      // ignore
     }
+  }
+
+  const handleBreakpoints = useCallback((next: Breakpoint[]) => {
+    const signature = next.map((bp) => `${bp.id}:${bp.page}:${bp.kind}`).join("|");
+    setBreakpoints((prev) => {
+      const prevSignature = prev.map((bp) => `${bp.id}:${bp.page}:${bp.kind}`).join("|");
+      return prevSignature === signature ? prev : next;
+    });
+  }, []);
+
+  function handleBreakpointClick(id: string) {
+    if (!digest) return;
+    const bp = breakpoints.find((item) => `__bp-${item.id}` === id || item.id === id);
+    if (!bp) return;
+    const promptMeta: CurrentTextMeta = {
+      documentId: digest.id,
+      documentTitle: digest.title,
+      page: bp.page,
+      annotationTitle: bp.label,
+      annotationKind: "breakpoint",
+      conceptIds: [],
+      selection: bp.quote,
+      nearbyText: bp.prompt,
+      source: "selection",
+    };
+    setActiveMeta(promptMeta);
+    openSideTab("coach");
+    setCoachRequest({
+      nonce: Date.now() + Math.random(),
+      action: "ask",
+      meta: promptMeta,
+      query: bp.prompt,
+      autoSend: true,
+    });
   }
 
   async function toggleFullscreen() {
@@ -586,7 +646,7 @@ export default function App() {
       return;
     }
     setActiveAnnotationId(id);
-    setTab("notes");
+    openSideTab("notes");
     if (scroll) setScrollTarget({ id, nonce: Date.now() });
     const annotation = digest?.annotations.find((a) => a.id === id);
     if (annotation && digest) {
@@ -631,7 +691,7 @@ export default function App() {
 
   function handleOpenCoach(action: CoachAction, meta: CurrentTextMeta, query = "", autoSend = true) {
     setActiveMeta(meta);
-    setTab("coach");
+    openSideTab("coach");
     setCoachRequest({
       nonce: Date.now() + Math.random(),
       action,
@@ -728,6 +788,16 @@ export default function App() {
         }),
       );
     }
+    const discussionPoints = outcome === "got-it" ? 5 : outcome === "helped" ? 3 : 0;
+    if (discussionPoints > 0) {
+      const reward = awardCompletedNode(nextMemory, {
+        treeId: "discussion",
+        nodeId: event.id,
+        label: `Discussion · ${outcome}`,
+        points: discussionPoints,
+      });
+      nextMemory = reward.memory;
+    }
     commitMemory(nextMemory);
     commitSession(appendSessionEvent(sess, event));
   }
@@ -740,7 +810,7 @@ export default function App() {
       text: path.target,
       detail: `${path.gaps.length} gaps, ${path.steps.length} steps`,
     });
-    setNotice(`Learning path saved: ${path.target}`);
+    setNotice("Track saved");
   }
 
   function handleSaveReflection(entry: Omit<ReflectionEntry, "id" | "at" | "docId" | "sessionId">) {
@@ -1069,6 +1139,11 @@ export default function App() {
   const sourceLoading = readerView.kind === "source" && !currentSourceTab?.pdfUrl && !currentSourceTab?.error;
   const sourceError = readerView.kind === "source" ? currentSourceTab?.error : undefined;
   const keyMissing = !canCallModel(llmSettings, serverStatus);
+  const workspaceStyle = sidebarCollapsed
+    ? { gridTemplateColumns: "minmax(0, 1fr)" }
+    : {
+        gridTemplateColumns: `minmax(0, ${(1 - sidebarRatio).toFixed(3)}fr) 8px minmax(280px, ${sidebarRatio.toFixed(3)}fr)`,
+      };
 
   return (
     <div className="app">
@@ -1097,21 +1172,12 @@ export default function App() {
           </button>
           <button
             type="button"
-            className={`icon-btn${paneFocus === "reader" && sideCollapsed ? " is-on" : ""}`}
-            title="Reader full view"
-            aria-label="Reader full view"
-            onClick={() => focusPane("reader")}
+            className={`icon-btn${sidebarCollapsed ? "" : " is-on"}`}
+            title={sidebarCollapsed ? "Open side panel" : "Collapse side panel"}
+            aria-label={sidebarCollapsed ? "Open side panel" : "Collapse side panel"}
+            onClick={toggleSidebar}
           >
-            <PanelLeftOpen size={17} />
-          </button>
-          <button
-            type="button"
-            className={`icon-btn${paneFocus === "sidebar" && readerCollapsed ? " is-on" : ""}`}
-            title="Tree panel full view"
-            aria-label="Tree panel full view"
-            onClick={() => focusPane("sidebar")}
-          >
-            <PanelRightOpen size={17} />
+            {sidebarCollapsed ? <ChevronsLeft size={18} /> : <ChevronsRight size={18} />}
           </button>
           <button
             type="button"
@@ -1135,8 +1201,12 @@ export default function App() {
         </div>
       )}
 
-      <div className={`workspace focus-${paneFocus}${readerCollapsed ? " is-reader-collapsed" : ""}${sideCollapsed ? " is-side-collapsed" : ""}`}>
-        <main className="reader-pane" onClickCapture={() => focusPane("reader")}>
+      <div
+        ref={workspaceRef}
+        className={`workspace${sidebarCollapsed ? " is-side-collapsed" : ""}`}
+        style={workspaceStyle}
+      >
+        <main className="reader-pane">
           <div className="reader-toolbar">
             <div className="reader-toolbar-left">
               {selectedConcept ? (
@@ -1263,9 +1333,27 @@ export default function App() {
               onMetaChange={setActiveMeta}
               onContextAction={handleContextAction}
               onScrollPosition={handleScrollPosition}
+              breakpoints={readerView.kind === "main" && showAnnotations ? breakpoints : []}
+              onBreakpointClick={handleBreakpointClick}
             />
           )}
         </main>
+
+        {!sidebarCollapsed && (
+          <div
+            className="pane-resizer"
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize side panel"
+            onPointerDown={handleResizePointerDown}
+            onPointerMove={handleResizePointerMove}
+            onPointerUp={handleResizePointerUp}
+            onPointerCancel={handleResizePointerUp}
+            onDoubleClick={toggleSidebar}
+          >
+            <span className="pane-resizer-grip" />
+          </div>
+        )}
 
         <SidePanel
           digest={digest}
@@ -1297,7 +1385,7 @@ export default function App() {
           onOpenSource={handleOpenSource}
           onCompleteNode={handleCompleteNode}
           onQuizResult={handleQuizResult}
-          onActivate={() => focusPane("sidebar")}
+          onBreakpoints={handleBreakpoints}
         />
       </div>
 

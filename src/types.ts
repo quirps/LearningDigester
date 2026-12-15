@@ -5,7 +5,8 @@ export type AnnotationKind =
   | "evidence"
   | "result"
   | "caveat"
-  | "context";
+  | "context"
+  | "breakpoint";
 
 export type Confidence = "from-paper" | "inference";
 
@@ -93,6 +94,17 @@ export interface Digest {
 }
 
 export type PathDifficulty = "easy" | "medium" | "hard";
+export type BreakpointKind = "discussion" | "calculation" | "exercise" | "check";
+
+export interface Breakpoint {
+  id: string;
+  nodeId: string;
+  label: string;
+  page: number;
+  quote: string;
+  kind: BreakpointKind;
+  prompt: string;
+}
 
 export interface LearningPathGap {
   concept: string;
@@ -105,6 +117,7 @@ export interface LearningPathGap {
   difficulty?: PathDifficulty;
   estimatedMinutes?: number;
   parentConcept?: string;
+  breakpointType?: BreakpointKind;
   sourceId?: string;
   sourceUrl?: string;
   sourcePage?: number;
@@ -123,6 +136,7 @@ export interface LearningPathStep {
   difficulty?: PathDifficulty;
   estimatedMinutes?: number;
   parentConcept?: string;
+  breakpointType?: BreakpointKind;
   sourceId?: string;
   sourceUrl?: string;
   sourcePage?: number;

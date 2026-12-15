@@ -8,6 +8,7 @@ export const KIND_META: Record<AnnotationKind, { label: string; legend: string }
   evidence: { label: "Evidence", legend: "Support for a claim" },
   caveat: { label: "Caveat", legend: "Limits and inconsistencies" },
   context: { label: "Context", legend: "Background you need" },
+  breakpoint: { label: "Breakpoint", legend: "Pause and try" },
 };
 
 export const KIND_ORDER: AnnotationKind[] = [
@@ -18,4 +19,5 @@ export const KIND_ORDER: AnnotationKind[] = [
   "evidence",
   "caveat",
   "context",
+  "breakpoint",
 ];

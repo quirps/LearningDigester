@@ -339,6 +339,7 @@ function normalizePath(raw: unknown, input: { digest: Digest; meta: CurrentTextM
     | "difficulty"
     | "estimatedMinutes"
     | "parentConcept"
+    | "breakpointType"
   >;
   const metaFields = (obj: Record<string, unknown>): LessonMeta => {
     const result: LessonMeta = {};
@@ -358,6 +359,11 @@ function normalizePath(raw: unknown, input: { digest: Digest; meta: CurrentTextM
     const minutesRaw = obj.estimatedMinutes ?? obj.estimated_minutes ?? obj.minutes;
     const minutes =
       typeof minutesRaw === "number" ? minutesRaw : Number(minutesRaw);
+    const breakpointRaw = asString(obj.breakpointType ?? obj.breakpoint_type).toLowerCase();
+    const breakpointType =
+      breakpointRaw === "discussion" || breakpointRaw === "calculation" || breakpointRaw === "exercise" || breakpointRaw === "check"
+        ? (breakpointRaw as "discussion" | "calculation" | "exercise" | "check")
+        : undefined;
     if (sourceId) result.sourceId = sourceId;
     if (sourceUrl) result.sourceUrl = sourceUrl;
     if (sourceQuote) result.sourceQuote = sourceQuote;
@@ -367,6 +373,7 @@ function normalizePath(raw: unknown, input: { digest: Digest; meta: CurrentTextM
     if (difficulty) result.difficulty = difficulty;
     if (Number.isFinite(minutes) && minutes > 0) result.estimatedMinutes = Math.max(1, Math.round(minutes));
     if (parentConcept) result.parentConcept = parentConcept;
+    if (breakpointType) result.breakpointType = breakpointType;
     return result;
   };
   const gaps: LearningPathGap[] = gapsRaw
@@ -429,7 +436,8 @@ export async function buildLearningPath(
   const { digest, meta, target, memoryPrompt } = input;
   const system = [
     "You design rich, deep prerequisite trees for a reader without forcing full paper reads.",
-    "Return ONLY a JSON object with keys: target (string), whyItMatters (string), assumed (string[]), gaps (array of {concept, whyNeeded, bridge, firstStep, checkQuestion, quickDigest?, connection?, difficulty?, estimatedMinutes?, parentConcept?, sourceId?, sourcePage?, sourceQuote?}), steps (array of {title, goal, activity, proof, concept?, assistance, quickDigest?, connection?, difficulty?, estimatedMinutes?, parentConcept?, sourceId?, sourcePage?, sourceQuote?}).",
+    "Return ONLY a JSON object with keys: target (string), whyItMatters (string), assumed (string[]), gaps (array of {concept, whyNeeded, bridge, firstStep, checkQuestion, quickDigest?, connection?, difficulty?, estimatedMinutes?, parentConcept?, breakpointType?, sourceId?, sourcePage?, sourceQuote?}), steps (array of {title, goal, activity, proof, concept?, assistance, quickDigest?, connection?, difficulty?, estimatedMinutes?, parentConcept?, breakpointType?, sourceId?, sourcePage?, sourceQuote?}).",
+    "breakpointType is one of discussion|calculation|exercise|check and says what action the reader should pause for at that subtarget.",
     "Build a deeper tree: 4-6 gaps and up to 4 steps. Use parentConcept to nest a prerequisite under a closer gap concept (or under another concept) so branches have multiple levels; keep it acyclic. If a gap is foundational, leave parentConcept empty so it attaches to the target.",
     "Keep every field concise (1-2 short sentences). quickDigest is 1-2 sentences on the goal with this source and what to extract (not a full read-through). connection explains how this node connects to its parent node. difficulty is easy|medium|hard and estimatedMinutes is 2-25.",
     "Use sourceId ONLY from the SOURCE CATALOG below when a gap or step maps to that source; include sourcePage and a short exact sourceQuote only if you are confident it appears there. Never invent URLs or citations.",

@@ -92,4 +92,34 @@ export interface Digest {
   quiz: QuizQuestion[];
 }
 
-export type SideTab = "brief" | "notes" | "map" | "figures" | "animate" | "recall";
+export interface LearningPathGap {
+  concept: string;
+  whyNeeded: string;
+  bridge: string;
+  firstStep: string;
+  checkQuestion: string;
+}
+
+export interface LearningPathStep {
+  title: string;
+  goal: string;
+  activity: string;
+  proof: string;
+  concept?: string;
+  assistance: string;
+}
+
+export interface LearningPath {
+  id: string;
+  createdAt: number;
+  docId: string;
+  target: string;
+  page?: number;
+  whyItMatters: string;
+  assumed: string[];
+  gaps: LearningPathGap[];
+  steps: LearningPathStep[];
+  source: "ai" | "local";
+}
+
+export type SideTab = "brief" | "notes" | "map" | "figures" | "animate" | "recall" | "coach" | "journey";

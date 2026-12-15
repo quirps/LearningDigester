@@ -1,0 +1,35 @@
+{
+  "port": 9222,
+  "steps": {
+    "runtime": {
+      "url": "http://tauri.localhost/",
+      "title": "p. 1/15 · Attention Is All You Need — Learning Digester",
+      "hasTauriInvoke": true,
+      "providerStatus": {
+        "deepseek": true,
+        "openrouter": true
+      },
+      "metaTag": "p. 1 · Attention Is All You Need · CLAIM · The whole paper in one sentence · attention+encoder-decoder · \"We propose a new simple network architecture, the Transformer, based solely on attention mechanisms, dispensi…\"",
+      "textSpans": 2490
+    },
+    "contextMenu": {
+      "items": 13,
+      "head": "Attention Is All You Need"
+    },
+    "desktopCoach": {
+      "answerChars": 1055,
+      "preview": "The highlighted text is just the paper's title: **\"Attention Is All You Need.\"** It's a deliberate pun on the Beatles song \"All You Need Is Love.\"\n\nIn plain lan"
+    },
+    "desktopFeedback": {
+      "feedbackEvents": 1,
+      "reflections": 1
+    },
+    "journey": {
+      "stats": 4,
+      "pathView": 1
+    }
+  },
+  "consoleErrors": [],
+  "pageErrors": [],
+  "ok": true
+}

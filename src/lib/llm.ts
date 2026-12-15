@@ -1,3 +1,7 @@
+import type { Annotation, Digest, LearningPath, LearningPathGap, LearningPathStep } from "../types";
+import type { CurrentTextMeta } from "./context";
+import { metaTagText } from "./context";
+
 export type Provider = "deepseek" | "openrouter";
 
 export interface LlmSettings {
@@ -6,6 +10,8 @@ export interface LlmSettings {
   model: string;
   baseUrl: string;
 }
+
+export type ServerKeyStatus = Record<Provider, boolean>;
 
 export const PROVIDER_DEFAULTS: Record<Provider, { baseUrl: string; model: string; label: string }> = {
   deepseek: {
@@ -21,6 +27,18 @@ export const PROVIDER_DEFAULTS: Record<Provider, { baseUrl: string; model: strin
 };
 
 const STORAGE_KEY = "ld.llm.v1";
+
+declare global {
+  interface Window {
+    __TAURI_INTERNALS__?: {
+      invoke: (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
+    };
+  }
+}
+
+function isTauriRuntime(): boolean {
+  return typeof window !== "undefined" && Boolean(window.__TAURI_INTERNALS__?.invoke);
+}
 
 export function loadLlmSettings(): LlmSettings {
   const fallback: LlmSettings = {
@@ -57,6 +75,30 @@ export function hasCredentials(settings: LlmSettings): boolean {
   return settings.apiKey.trim().length > 0;
 }
 
+export function canCallModel(settings: LlmSettings, serverStatus?: ServerKeyStatus): boolean {
+  return hasCredentials(settings) || Boolean(serverStatus?.[settings.provider]);
+}
+
+export async function fetchServerKeyStatus(): Promise<ServerKeyStatus> {
+  if (isTauriRuntime()) {
+    try {
+      const raw = await window.__TAURI_INTERNALS__!.invoke("provider_key_status");
+      const parsed = (raw ?? {}) as Partial<ServerKeyStatus>;
+      return { deepseek: Boolean(parsed.deepseek), openrouter: Boolean(parsed.openrouter) };
+    } catch {
+      return { deepseek: false, openrouter: false };
+    }
+  }
+  try {
+    const response = await fetch("/api/llm/status", { cache: "no-store" });
+    if (!response.ok) throw new Error(String(response.status));
+    const parsed = (await response.json()) as Partial<ServerKeyStatus>;
+    return { deepseek: Boolean(parsed.deepseek), openrouter: Boolean(parsed.openrouter) };
+  } catch {
+    return { deepseek: false, openrouter: false };
+  }
+}
+
 function endpoint(baseUrl: string): string {
   const clean = baseUrl.trim().replace(/\/+$/, "");
   if (clean.endsWith("/chat/completions")) return clean;
@@ -68,61 +110,159 @@ export interface ChatMessage {
   content: string;
 }
 
+interface CompletionRequest {
+  provider: Provider;
+  model: string;
+  baseUrl: string;
+  messages: ChatMessage[];
+  maxTokens: number;
+  temperature: number;
+  apiKey?: string;
+}
+
 export async function chatCompletion(
   settings: LlmSettings,
   messages: ChatMessage[],
   options: { maxTokens?: number; temperature?: number } = {},
+  serverStatus?: ServerKeyStatus,
 ): Promise<string> {
-  if (!hasCredentials(settings)) {
-    throw new Error("No API key saved. Open Settings and paste a DeepSeek or OpenRouter key.");
+  if (!canCallModel(settings, serverStatus)) {
+    throw new Error(
+      "No model key is available. Add one in Settings or configure DEEPSEEK_API_KEY / OPENROUTER_API_KEY in .env.",
+    );
   }
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-    Authorization: `Bearer ${settings.apiKey.trim()}`,
+  const model = settings.model.trim() || PROVIDER_DEFAULTS[settings.provider].model;
+  const baseUrl = settings.baseUrl.trim() || PROVIDER_DEFAULTS[settings.provider].baseUrl;
+  const request: CompletionRequest = {
+    provider: settings.provider,
+    model,
+    baseUrl,
+    messages,
+    maxTokens: options.maxTokens ?? 520,
+    temperature: options.temperature ?? 0.25,
+    apiKey: settings.apiKey.trim() || undefined,
   };
-  if (settings.provider === "openrouter") {
-    headers["HTTP-Referer"] = "https://github.com/quirps/LearningDigester";
-    headers["X-Title"] = "Learning Digester";
+
+  if (isTauriRuntime()) {
+    try {
+      const content = await window.__TAURI_INTERNALS__!.invoke("chat_completion", { request });
+      if (typeof content !== "string" || !content.trim()) throw new Error("Provider returned an empty response.");
+      return content.trim();
+    } catch (error) {
+      throw new Error(error instanceof Error ? error.message : String(error));
+    }
   }
 
   const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), 45_000);
+  const timer = window.setTimeout(() => controller.abort(), 60_000);
   try {
-    const response = await fetch(endpoint(settings.baseUrl), {
+    const response = await fetch("/api/llm", {
       method: "POST",
-      headers,
+      headers: { "Content-Type": "application/json" },
       signal: controller.signal,
-      body: JSON.stringify({
-        model: settings.model.trim() || PROVIDER_DEFAULTS[settings.provider].model,
-        messages,
-        temperature: options.temperature ?? 0.2,
-        max_tokens: options.maxTokens ?? 420,
-        stream: false,
-      }),
+      body: JSON.stringify(request),
     });
     const text = await response.text();
     if (!response.ok) {
-      throw new Error(`Provider returned ${response.status}: ${text.slice(0, 300)}`);
+      let detail = text.slice(0, 320);
+      try {
+        const parsed = JSON.parse(text) as { error?: string };
+        if (parsed.error) detail = parsed.error;
+      } catch {
+        // Keep raw text.
+      }
+      throw new Error(`Provider returned ${response.status}: ${detail}`);
     }
-    const data = JSON.parse(text) as {
-      choices?: { message?: { content?: string } }[];
-    };
-    const content = data.choices?.[0]?.message?.content?.trim();
+    const data = JSON.parse(text) as { content?: string; choices?: { message?: { content?: string } }[] };
+    const content = (data.content ?? data.choices?.[0]?.message?.content ?? "").trim();
     if (!content) throw new Error("Provider returned an empty response.");
     return content;
   } catch (error) {
     if (error instanceof DOMException && error.name === "AbortError") {
-      throw new Error("Request timed out after 45s.");
+      throw new Error("Request timed out after 60s.");
     }
     if (error instanceof TypeError) {
       throw new Error(
-        "Network/CORS error reaching the provider from the browser. Check your key, base URL, and provider CORS settings; the Tauri build should proxy this request.",
+        "Could not reach the local model proxy. Start the preview/dev server (or use the Tauri desktop build) so the key stays server-side.",
       );
     }
     throw error;
   } finally {
     window.clearTimeout(timer);
   }
+}
+
+export type CoachAction =
+  | "ask"
+  | "explain"
+  | "example"
+  | "define"
+  | "summary"
+  | "prereq"
+  | "quiz"
+  | "confused"
+  | "context";
+
+const ACTION_INSTRUCTIONS: Record<CoachAction, string> = {
+  ask: "Answer the reader's question directly and precisely.",
+  explain: "Explain the highlighted passage in plain language, with one concrete analogy or example.",
+  example: "Give one concrete worked example or tiny numeric intuition that makes this passage click.",
+  define: "Define the key terms in this passage in context. Distinguish what the paper means from general usage.",
+  summary: "Summarize this passage in 2-3 tight sentences and state why it matters in the paper's argument.",
+  prereq: "Identify any missing prerequisites and explain the smallest next step the reader needs before this becomes clear.",
+  quiz: "Ask one short retrieval question about this passage, wait for the reader, and do not reveal the answer yet.",
+  confused: "The reader is stuck. Diagnose the most likely missing prerequisite, explain it from the ground up, then reconnect to the passage.",
+  context: "Zoom out: explain the role this passage plays in the surrounding argument and what the reader should notice next.",
+};
+
+export interface AskCoachInput {
+  digest: Digest;
+  meta: CurrentTextMeta;
+  action: CoachAction;
+  query: string;
+  memoryPrompt?: string;
+  annotation?: Annotation | null;
+}
+
+export async function askCoach(
+  settings: LlmSettings,
+  input: AskCoachInput,
+  serverStatus?: ServerKeyStatus,
+): Promise<string> {
+  const { digest, meta, action, query, memoryPrompt, annotation } = input;
+  const system = [
+    "You are Learning Digester's live reading coach: precise, concrete, and adaptive.",
+    "Ground claims in the supplied passage or metadata; label inferences as inference and never invent numbers or citations.",
+    "If the reader appears to lack a prerequisite, say so briefly and offer the smallest bridge or learning path.",
+    "Use the memory notes only to adapt depth, pacing, and examples; never reveal private notes verbatim unless asked.",
+    "Keep normal answers under 190 words unless the question clearly needs more. Use concise paragraphs or short bullets. No preamble.",
+    memoryPrompt ? `Reader memory:\n${memoryPrompt}` : "Reader memory: none yet.",
+  ].join("\n");
+  const contextLines = [
+    `Document: ${digest.title} (${digest.authors}, ${digest.year})`,
+    `Meta tag: ${metaTagText(meta)}`,
+    `Page: ${meta.page}`,
+    meta.selection ? `Selected text: "${meta.selection}"` : "Selected text: (none; use the context around the pointer)",
+    `Surrounding page text: "${meta.nearbyText}"`,
+  ];
+  if (annotation) {
+    contextLines.push(
+      `Nearest margin note [${annotation.kind} / ${annotation.confidence}]: ${annotation.title} — ${annotation.note}`,
+      `Why it matters: ${annotation.why}`,
+    );
+  }
+  if (meta.conceptIds.length) {
+    const labels = meta.conceptIds.map((id) => digest.concepts.find((c) => c.id === id)?.label ?? id);
+    contextLines.push(`Related concepts: ${labels.join(", ")}`);
+  }
+  contextLines.push(`Action: ${action} — ${ACTION_INSTRUCTIONS[action]}`);
+  contextLines.push(
+    `Reader's question: ${query.trim() || (action === "ask" ? "What is going on here?" : "Use your judgment from the action.")}`,
+  );
+  return chatCompletion(settings, [
+    { role: "system", content: system },
+    { role: "user", content: contextLines.join("\n") },
+  ], { maxTokens: 760, temperature: 0.25 }, serverStatus);
 }
 
 export async function explainAnnotation(
@@ -133,7 +273,9 @@ export async function explainAnnotation(
     note: string;
     why: string;
     question: string;
+    memoryPrompt?: string;
   },
+  serverStatus?: ServerKeyStatus,
 ): Promise<string> {
   const system =
     "You are a precise reading coach. Explain the quoted passage in plain language, ground every claim in the quote or the reader's note, and mark anything uncertain as inference. Reply in at most 130 words. Use short paragraphs or 3 bullets. No preamble.";
@@ -143,9 +285,154 @@ export async function explainAnnotation(
     `Existing margin note: ${input.note}`,
     `Why it matters: ${input.why}`,
     `Reader's question: ${input.question || "Explain this more clearly and give one concrete example."}`,
-  ].join("\n");
+    input.memoryPrompt ? `Reader memory:\n${input.memoryPrompt}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
   return chatCompletion(settings, [
     { role: "system", content: system },
     { role: "user", content: user },
-  ]);
+  ], { maxTokens: 520, temperature: 0.25 }, serverStatus);
+}
+
+function extractJson(raw: string): unknown {
+  let text = raw.trim();
+  text = text.replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
+  const first = text.indexOf("{");
+  const last = text.lastIndexOf("}");
+  if (first === -1 || last === -1 || last <= first) {
+    throw new Error("Model response did not contain a JSON object.");
+  }
+  return JSON.parse(text.slice(first, last + 1));
+}
+
+function asString(value: unknown, fallback = ""): string {
+  return typeof value === "string" && value.trim() ? value.trim() : fallback;
+}
+
+function asStringArray(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((x): x is string => typeof x === "string" && Boolean(x.trim())) : [];
+}
+
+function normalizePath(raw: unknown, input: { digest: Digest; meta: CurrentTextMeta; target: string }): LearningPath {
+  const data = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const gapsRaw = Array.isArray(data.gaps) ? data.gaps : [];
+  const stepsRaw = Array.isArray(data.steps) ? data.steps : [];
+  const gaps: LearningPathGap[] = gapsRaw
+    .map((item) => {
+      const g = (item && typeof item === "object" ? item : {}) as Record<string, unknown>;
+      const concept = asString(g.concept ?? g.name);
+      if (!concept) return null;
+      return {
+        concept,
+        whyNeeded: asString(g.whyNeeded ?? g.why, "Needed to make the target idea click."),
+        bridge: asString(g.bridge ?? g.explanation, "Start with a plain-language intuition, then connect it to the passage."),
+        firstStep: asString(g.firstStep ?? g.first_step, "Read the linked margin mark and ask the coach for a concrete example."),
+        checkQuestion: asString(g.checkQuestion ?? g.check_question, `In one sentence, what does ${concept} let you do here?`),
+      };
+    })
+    .filter((g): g is LearningPathGap => g !== null);
+  const steps: LearningPathStep[] = stepsRaw
+    .map((item, index) => {
+      const s = (item && typeof item === "object" ? item : {}) as Record<string, unknown>;
+      const title = asString(s.title ?? s.name, `Step ${index + 1}`);
+      return {
+        title,
+        goal: asString(s.goal ?? s.why, "Build enough intuition to read the next passage actively."),
+        activity: asString(s.activity ?? s.do, "Explain it in your own words and check against the paper."),
+        proof: asString(s.proof ?? s.check ?? s.checkQuestion, "You can answer the recall question without looking back."),
+        concept: asString(s.concept) || undefined,
+        assistance: asString(s.assistance ?? s.help, "Right-click the passage and ask the coach to bridge it."),
+      };
+    })
+    .filter((s) => Boolean(s.title));
+  return {
+    id: `path-${Date.now().toString(36)}`,
+    createdAt: Date.now(),
+    docId: input.digest.id,
+    target: asString(data.target, input.target),
+    page: input.meta.page,
+    whyItMatters: asString(
+      data.whyItMatters ?? data.why_it_matters,
+      "This path builds the minimum background needed before the target passage becomes readable.",
+    ),
+    assumed: asStringArray(data.assumed),
+    gaps,
+    steps,
+    source: "ai",
+  };
+}
+
+export async function buildLearningPath(
+  settings: LlmSettings,
+  input: {
+    digest: Digest;
+    meta: CurrentTextMeta;
+    target: string;
+    memoryPrompt?: string;
+  },
+  serverStatus?: ServerKeyStatus,
+): Promise<LearningPath> {
+  const { digest, meta, target, memoryPrompt } = input;
+  const system = [
+    "You design minimal prerequisite bridges for a reader.",
+    "Return ONLY a JSON object with keys: target (string), whyItMatters (string), assumed (string[]), gaps (array of {concept, whyNeeded, bridge, firstStep, checkQuestion}), steps (array of {title, goal, activity, proof, concept?, assistance}).",
+    "Keep gaps and steps to concrete, small units (up to 3 gaps, 3 steps, short sentences). Bridge missing prerequisites with plain intuition first, then reconnect to the exact passage.",
+    "Do not invent citations or numbers. If the prerequisite is already in the document, mention the relevant concept.",
+    memoryPrompt ? `Reader memory:\n${memoryPrompt}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+  const user = [
+    `Document: ${digest.title}`,
+    `Target: ${target}`,
+    `Current meta tag: ${metaTagText(meta)}`,
+    `Page: ${meta.page}`,
+    meta.selection ? `Selected text: "${meta.selection}"` : "",
+    `Surrounding text: "${meta.nearbyText}"`,
+    `Document concepts: ${digest.concepts.map((c) => `${c.id}=${c.label}`).join("; ")}`,
+    `Existing concept edges: ${digest.conceptEdges.map((e) => `${e.from}->${e.to} (${e.label})`).join("; ")}`,
+  ]
+    .filter(Boolean)
+    .join("\n");
+  const raw = await chatCompletion(settings, [
+    { role: "system", content: system },
+    { role: "user", content: user },
+  ], { maxTokens: 2400, temperature: 0.2 }, serverStatus);
+  let parsed: unknown;
+  try {
+    parsed = extractJson(raw);
+  } catch (error) {
+    throw new Error(
+      `Could not parse the learning path JSON (${error instanceof Error ? error.message : String(error)}). Raw: ${raw.slice(0, 200)}`,
+    );
+  }
+  return normalizePath(parsed, { digest, meta, target });
+}
+
+export async function reflectOnLearning(
+  settings: LlmSettings,
+  input: {
+    memoryPrompt: string;
+    statsSummary: string;
+    query?: string;
+  },
+  serverStatus?: ServerKeyStatus,
+): Promise<string> {
+  const system = [
+    "You are a reflective learning coach.",
+    "Given the reader's interaction history and signals, write a concise reflection (3-5 sentences) on how their learning is going, what patterns you see, and one concrete strategy adjustment for the next session.",
+    "Frame guesses as inference. Be specific and practical; no generic praise.",
+  ].join("\n");
+  const user = [
+    input.memoryPrompt || "No history yet.",
+    `Stats: ${input.statsSummary}`,
+    input.query ? `Reader's reflection prompt: ${input.query}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+  return chatCompletion(settings, [
+    { role: "system", content: system },
+    { role: "user", content: user },
+  ], { maxTokens: 420, temperature: 0.3 }, serverStatus);
 }

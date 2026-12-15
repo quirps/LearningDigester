@@ -1,41 +1,101 @@
 import { useEffect, useRef, useState } from "react";
 import * as pdfjsLib from "pdfjs-dist";
 import pdfWorker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
-import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
+import { Util, type PageViewport, type PDFDocumentProxy, type RenderTask } from "pdfjs-dist";
 import type { TextItem } from "pdfjs-dist/types/src/display/api";
+import {
+  BookOpen,
+  Brain,
+  Clipboard,
+  Copy,
+  FileText,
+  GitBranch,
+  HelpCircle,
+  Lightbulb,
+  ListChecks,
+  MessageSquare,
+  Pin,
+  Sparkles,
+  Tag,
+  Wand2,
+} from "lucide-react";
 import type { Annotation, Digest } from "../types";
 import { computeHighlightRects, type HighlightRect } from "../lib/anchors";
 import { KIND_META } from "../lib/labels";
+import { metaTagText, shortenText, type CurrentTextMeta } from "../lib/context";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorker;
 
 const PAGE_CSS_WIDTH = 780;
 
+interface PageTextRun {
+  index: number;
+  str: string;
+  left: number;
+  top: number;
+  fontSize: number;
+  width: number;
+  start: number;
+  end: number;
+}
+
+interface PageTextLayout {
+  text: string;
+  runs: PageTextRun[];
+}
+
+function buildTextLayout(items: TextItem[], viewport: PageViewport): PageTextLayout {
+  let text = "";
+  const runs: PageTextRun[] = [];
+  items.forEach((item, index) => {
+    if (!item.str) return;
+    if (text.length) text += " ";
+    const start = text.length;
+    text += item.str;
+    const end = text.length;
+    const tx = Util.transform(viewport.transform, item.transform);
+    const fontHeight = Math.max(6, Math.hypot(tx[2], tx[3]));
+    const left = tx[4];
+    const top = tx[5] - fontHeight * 0.88;
+    const width = Math.max(1, item.width * viewport.scale);
+    runs.push({ index, str: item.str, left, top, fontSize: fontHeight, width, start, end });
+  });
+  return { text, runs };
+}
+
 interface PdfPageProps {
   pdf: PDFDocumentProxy;
+  digest: Digest;
   pageNumber: number;
   annotations: Annotation[];
   concepts: Digest["concepts"];
   selectedConceptId: string | null;
   activeAnnotationId: string | null;
   onSelectAnnotation: (id: string) => void;
+  onMetaChange: (meta: CurrentTextMeta) => void;
+  onPageContextMenu: (meta: CurrentTextMeta, x: number, y: number) => void;
 }
 
 function PdfPage({
   pdf,
+  digest,
   pageNumber,
   annotations,
   concepts,
   selectedConceptId,
   activeAnnotationId,
   onSelectAnnotation,
+  onMetaChange,
+  onPageContextMenu,
 }: PdfPageProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const surfaceRef = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState<{ width: number; height: number }>({
     width: PAGE_CSS_WIDTH,
     height: Math.round(PAGE_CSS_WIDTH * 1.294),
   });
   const [rects, setRects] = useState<HighlightRect[]>([]);
+  const [layout, setLayout] = useState<PageTextLayout>({ text: "", runs: [] });
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
   const [error, setError] = useState("");
   const [hover, setHover] = useState<{ annotation: Annotation; left: number; top: number } | null>(null);
@@ -70,6 +130,7 @@ function PdfPage({
         const textContent = await page.getTextContent();
         const items = textContent.items.filter((item): item is TextItem => "str" in item);
         setRects(computeHighlightRects(items, cssViewport, annotations, pageNumber));
+        setLayout(buildTextLayout(items, cssViewport));
         setStatus("ready");
       } catch (err) {
         if (cancelled) return;
@@ -95,19 +156,118 @@ function PdfPage({
     setHover({ annotation, left, top });
   };
 
+  function buildMetaAt(clientX: number, clientY: number): CurrentTextMeta {
+    const surface = surfaceRef.current;
+    const box = surface?.getBoundingClientRect();
+    const x = box ? clientX - box.left : 0;
+    const y = box ? clientY - box.top : 0;
+
+    let selection = "";
+    const sel = window.getSelection();
+    if (sel && sel.rangeCount > 0 && !sel.isCollapsed) {
+      const range = sel.getRangeAt(0);
+      const container = range.commonAncestorContainer;
+      const el = container.nodeType === Node.ELEMENT_NODE ? (container as HTMLElement) : container.parentElement;
+      if (surface && el && surface.contains(el)) {
+        selection = sel.toString().replace(/\s+/g, " ").trim();
+      }
+    }
+
+    let nearestRun: PageTextRun | null = null;
+    let nearestDistance = Number.POSITIVE_INFINITY;
+    for (const run of layout.runs) {
+      const dx = x < run.left ? run.left - x : x > run.left + run.width ? x - run.left - run.width : 0;
+      const dy = y < run.top ? run.top - y : y > run.top + run.fontSize * 1.2 ? y - run.top - run.fontSize * 1.2 : 0;
+      const dist = Math.hypot(dx, dy);
+      if (dist < nearestDistance) {
+        nearestDistance = dist;
+        nearestRun = run;
+      }
+    }
+
+    let nearestAnnotation: Annotation | null = null;
+    let nearestAnnDistance = Number.POSITIVE_INFINITY;
+    for (const rect of rects) {
+      const dx = x < rect.x ? rect.x - x : x > rect.x + rect.w ? x - rect.x - rect.w : 0;
+      const dy = y < rect.y ? rect.y - y : y > rect.y + rect.h ? y - rect.y - rect.h : 0;
+      const dist = Math.hypot(dx, dy);
+      if (dist < nearestAnnDistance) {
+        nearestAnnDistance = dist;
+        nearestAnnotation = rect.annotation;
+      }
+    }
+    if (nearestAnnDistance > 54) nearestAnnotation = null;
+
+    let center = nearestRun ? nearestRun.start : 0;
+    if (selection) {
+      const idx = layout.text.indexOf(selection);
+      if (idx >= 0) center = idx;
+    }
+    const nearbyText = layout.text.slice(Math.max(0, center - 650), Math.min(layout.text.length, center + 950)).trim();
+
+    return {
+      documentId: digest.id,
+      documentTitle: digest.title,
+      page: pageNumber,
+      annotationId: nearestAnnotation?.id,
+      annotationTitle: nearestAnnotation?.title,
+      annotationKind: nearestAnnotation?.kind,
+      conceptIds: nearestAnnotation?.concepts ?? [],
+      selection: selection || nearestAnnotation?.anchor || "",
+      nearbyText: nearbyText || nearestAnnotation?.anchor || digest.thesis,
+      source: selection ? "selection" : "cursor",
+    };
+  }
+
+  function handleActivity(event: React.MouseEvent) {
+    if (!layout.runs.length) return;
+    onMetaChange(buildMetaAt(event.clientX, event.clientY));
+  }
+
+  function handleContextMenu(event: React.MouseEvent) {
+    event.preventDefault();
+    const meta = buildMetaAt(event.clientX, event.clientY);
+    onMetaChange(meta);
+    onPageContextMenu(meta, event.clientX, event.clientY);
+  }
+
   return (
     <section className="pdf-page" id={`page-${pageNumber}`} data-page={pageNumber} aria-label={`Page ${pageNumber}`}>
       <div className="page-label">
         <span>p. {pageNumber}</span>
         {pageMarks.length > 0 && <span>{pageMarks.length} mark{pageMarks.length === 1 ? "" : "s"}</span>}
       </div>
-      <div className="page-surface" style={{ width: size.width, height: size.height }}>
+      <div
+        ref={surfaceRef}
+        className="page-surface"
+        style={{ width: size.width, height: size.height }}
+        onMouseUp={handleActivity}
+        onContextMenu={handleContextMenu}
+      >
         {status !== "ready" && (
           <div className="page-placeholder" style={{ width: size.width, height: size.height }}>
             {status === "error" ? <span>Could not render this page: {error}</span> : <span>Rendering page {pageNumber}…</span>}
           </div>
         )}
         <canvas ref={canvasRef} className="page-canvas" />
+        {status === "ready" && layout.runs.length > 0 && (
+          <div className="text-layer" aria-label={`Selectable text for page ${pageNumber}`}>
+            {layout.runs.map((run) => (
+              <span
+                key={`${run.index}-${run.start}`}
+                data-text-index={run.index}
+                style={{
+                  left: run.left,
+                  top: run.top,
+                  fontSize: run.fontSize,
+                  width: run.width,
+                }}
+              >
+                {run.str}
+              </span>
+            ))}
+          </div>
+        )}
         <div className="highlight-layer">
           {rects.map((rect, i) => {
             const a = rect.annotation;
@@ -172,7 +332,16 @@ function PdfPage({
   );
 }
 
-interface PdfReaderProps {
+interface ContextMenuItem {
+  key: string;
+  label: string;
+  icon: typeof Sparkles;
+  action?: string;
+  dividerBefore?: boolean;
+  disabled?: boolean;
+}
+
+export interface PdfReaderProps {
   digest: Digest;
   pdfUrl: string;
   annotations: Annotation[];
@@ -183,7 +352,25 @@ interface PdfReaderProps {
   onSelectAnnotation: (id: string) => void;
   onVisiblePage: (page: number) => void;
   onNumPages?: (pages: number) => void;
+  onMetaChange: (meta: CurrentTextMeta) => void;
+  onContextAction: (action: string, meta: CurrentTextMeta) => void;
 }
+
+const CONTEXT_ITEMS: ContextMenuItem[] = [
+  { key: "ask", label: "Ask coach about this…", icon: Sparkles, action: "ask" },
+  { key: "explain", label: "Explain simply", icon: Wand2, action: "explain" },
+  { key: "example", label: "Give a concrete example", icon: Lightbulb, action: "example" },
+  { key: "define", label: "Define the terms", icon: BookOpen, action: "define" },
+  { key: "summary", label: "Summarize this passage", icon: ListChecks, action: "summary" },
+  { key: "prereq", label: "Build prerequisite path", icon: GitBranch, action: "prereq" },
+  { key: "context", label: "What role does this play?", icon: FileText, action: "context" },
+  { key: "quiz", label: "Quiz me on this", icon: HelpCircle, action: "quiz" },
+  { key: "confused", label: "I'm stuck — bridge it", icon: Brain, action: "confused" },
+  { key: "pin", label: "Pin nearest margin note", icon: Pin, action: "pin", dividerBefore: true },
+  { key: "note", label: "Save note to memory", icon: MessageSquare, action: "note" },
+  { key: "copy", label: "Copy selected/nearby text", icon: Copy, action: "copy" },
+  { key: "copyMeta", label: "Copy current meta tag", icon: Tag, action: "copyMeta" },
+];
 
 export function PdfReader({
   digest,
@@ -196,13 +383,17 @@ export function PdfReader({
   onSelectAnnotation,
   onVisiblePage,
   onNumPages,
+  onMetaChange,
+  onContextAction,
 }: PdfReaderProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const scrolledInitial = useRef(false);
+  const menuRef = useRef<HTMLDivElement>(null);
   const [pdf, setPdf] = useState<PDFDocumentProxy | null>(null);
   const [numPages, setNumPages] = useState(0);
   const [error, setError] = useState("");
   const [loadNonce, setLoadNonce] = useState(0);
+  const [menu, setMenu] = useState<{ x: number; y: number; meta: CurrentTextMeta } | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -271,45 +462,154 @@ export function PdfReader({
     return () => observer.disconnect();
   }, [pdf, numPages, onVisiblePage]);
 
+  useEffect(() => {
+    if (!menu) return;
+    const close = (event: Event) => {
+      if (event.target instanceof Node && menuRef.current?.contains(event.target)) return;
+      setMenu(null);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setMenu(null);
+    };
+    window.addEventListener("mousedown", close);
+    window.addEventListener("scroll", close, true);
+    window.addEventListener("resize", close);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", close);
+      window.removeEventListener("scroll", close, true);
+      window.removeEventListener("resize", close);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [menu]);
+
+  async function copyText(text: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      const el = document.createElement("textarea");
+      el.value = text;
+      el.style.position = "fixed";
+      el.style.opacity = "0";
+      document.body.appendChild(el);
+      el.select();
+      try {
+        document.execCommand("copy");
+      } catch {
+        // Ignore clipboard failures.
+      }
+      el.remove();
+    }
+    setMenu(null);
+  }
+
+  function runMenuAction(item: ContextMenuItem) {
+    if (!menu) return;
+    const { meta } = menu;
+    if (item.action === "copy") {
+      void copyText(meta.selection || meta.nearbyText);
+      return;
+    }
+    if (item.action === "copyMeta") {
+      void copyText(metaTagText(meta));
+      return;
+    }
+    if (item.action === "pin") {
+      if (meta.annotationId) onSelectAnnotation(meta.annotationId);
+      setMenu(null);
+      return;
+    }
+    if (item.action) {
+      onContextAction(item.action, meta);
+    }
+    setMenu(null);
+  }
+
   return (
-    <div className="reader-scroll" ref={scrollRef}>
-      {error && (
-        <div className="reader-error">
-          <strong>Could not open the PDF.</strong>
-          <span>{error}</span>
-          <button type="button" className="btn btn-ghost" onClick={() => setLoadNonce((n) => n + 1)}>
-            Retry
-          </button>
+    <>
+      <div className="reader-scroll" ref={scrollRef}>
+        {error && (
+          <div className="reader-error">
+            <strong>Could not open the PDF.</strong>
+            <span>{error}</span>
+            <button type="button" className="btn btn-ghost" onClick={() => setLoadNonce((n) => n + 1)}>
+              Retry
+            </button>
+          </div>
+        )}
+        {!error && !pdf && (
+          <div className="reader-loading">
+            <div className="spinner" aria-hidden="true" />
+            Opening {digest.title}…
+          </div>
+        )}
+        {pdf && (
+          <div className="pages">
+            {Array.from({ length: numPages }, (_, i) => (
+              <PdfPage
+                key={i + 1}
+                pdf={pdf}
+                digest={digest}
+                pageNumber={i + 1}
+                annotations={annotations}
+                concepts={digest.concepts}
+                selectedConceptId={selectedConceptId}
+                activeAnnotationId={activeAnnotationId}
+                onSelectAnnotation={onSelectAnnotation}
+                onMetaChange={onMetaChange}
+                onPageContextMenu={(meta, x, y) => setMenu({ meta, x, y })}
+              />
+            ))}
+            <footer className="reader-end">
+              <span>End of {digest.title}</span>
+              <span>
+                {annotations.length} marks across {new Set(annotations.map((a) => a.page)).size} pages
+              </span>
+            </footer>
+          </div>
+        )}
+      </div>
+
+      {menu && (
+        <div
+          ref={menuRef}
+          className="context-menu"
+          role="menu"
+          aria-label="Text actions"
+          style={{
+            left: Math.max(8, Math.min(menu.x, window.innerWidth - 326)),
+            top: Math.max(8, Math.min(menu.y, window.innerHeight - 520)),
+          }}
+        >
+          <div className="context-menu-head">
+            <span>p. {menu.meta.page} · context</span>
+            <strong>{shortenText(menu.meta.selection || menu.meta.nearbyText, 92)}</strong>
+          </div>
+          {CONTEXT_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const disabled = item.disabled || (item.action === "pin" && !menu.meta.annotationId);
+            return (
+              <div key={item.key}>
+                {item.dividerBefore && <div className="context-menu-sep" />}
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="context-menu-item"
+                  disabled={disabled}
+                  onClick={() => runMenuAction(item)}
+                >
+                  <Icon size={14} />
+                  <span>{item.label}</span>
+                  {item.action === "copy" && menu.meta.selection && <Sparkles size={11} className="context-menu-extra" />}
+                </button>
+              </div>
+            );
+          })}
+          <div className="context-menu-foot">
+            <Clipboard size={11} /> Selection · nearby text · meta tag are sent with AI actions.
+          </div>
         </div>
       )}
-      {!error && !pdf && (
-        <div className="reader-loading">
-          <div className="spinner" aria-hidden="true" />
-          Opening {digest.title}…
-        </div>
-      )}
-      {pdf && (
-        <div className="pages">
-          {Array.from({ length: numPages }, (_, i) => (
-            <PdfPage
-              key={i + 1}
-              pdf={pdf}
-              pageNumber={i + 1}
-              annotations={annotations}
-              concepts={digest.concepts}
-              selectedConceptId={selectedConceptId}
-              activeAnnotationId={activeAnnotationId}
-              onSelectAnnotation={onSelectAnnotation}
-            />
-          ))}
-          <footer className="reader-end">
-            <span>End of {digest.title}</span>
-            <span>
-              {annotations.length} marks across {new Set(annotations.map((a) => a.page)).size} pages
-            </span>
-          </footer>
-        </div>
-      )}
-    </div>
+    </>
   );
 }

@@ -1,14 +1,15 @@
 import { useEffect, useState } from "react";
 import { KeyRound, X } from "lucide-react";
-import { PROVIDER_DEFAULTS, type LlmSettings, type Provider } from "../lib/llm";
+import { PROVIDER_DEFAULTS, type LlmSettings, type Provider, type ServerKeyStatus } from "../lib/llm";
 
 interface SettingsModalProps {
   settings: LlmSettings;
+  serverStatus: ServerKeyStatus;
   onSave: (settings: LlmSettings) => void;
   onClose: () => void;
 }
 
-export function SettingsModal({ settings, onSave, onClose }: SettingsModalProps) {
+export function SettingsModal({ settings, serverStatus, onSave, onClose }: SettingsModalProps) {
   const [provider, setProvider] = useState<Provider>(settings.provider);
   const [apiKey, setApiKey] = useState(settings.apiKey);
   const [model, setModel] = useState(settings.model);
@@ -97,8 +98,9 @@ export function SettingsModal({ settings, onSave, onClose }: SettingsModalProps)
               />
             </div>
             <span className="field-hint">
-              Stored only in this browser profile (localStorage). It is sent directly to the provider; it is never bundled into the app
-              or committed. In the Tauri build this moves behind a native command.
+              {serverStatus[provider]
+                ? `A server-side ${PROVIDER_DEFAULTS[provider].label} key is already configured in .env. Leave this blank to use it, or paste a key to override it locally.`
+                : "Stored only in this app profile (localStorage) and sent through the local proxy or Tauri command; it is never bundled into the app or committed."}
             </span>
           </label>
 

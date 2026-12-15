@@ -1,6 +1,6 @@
 [package]
 name = "learning-digester"
-version = "0.1.0"
+version = "0.1.1"
 description = "Local-first reading copilot: hoverable margin notes, concept maps, figures, animations, and recall checks over a PDF."
 authors = ["LearningDigester contributors"]
 license = "MIT"
@@ -21,3 +21,4 @@ serde = { version = "1.0", features = ["derive"] }
 log = "0.4"
 tauri = { version = "2.13.1", features = [] }
 tauri-plugin-log = "2"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }

@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from "react";
+﻿import { useEffect, useMemo, useState } from "react";
 import {
   BookOpen,
   Brain,
+  Compass,
   Filter,
   Layers,
   MessageSquare,
@@ -11,14 +12,30 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
-import type { Annotation, Digest, SideTab } from "../types";
+import type { Annotation, Digest, LearningPath, SideTab } from "../types";
+import type { CurrentTextMeta } from "../lib/context";
 import { KIND_META } from "../lib/labels";
 import { conceptState, masteryCounts, type ReadingProgress } from "../lib/storage";
-import { explainAnnotation, hasCredentials, type LlmSettings } from "../lib/llm";
+import {
+  canCallModel,
+  explainAnnotation,
+  type CoachAction,
+  type LlmSettings,
+  type ServerKeyStatus,
+} from "../lib/llm";
+import type {
+  ChatTurn,
+  FeedbackOutcome,
+  LongTermMemory,
+  ReflectionEntry,
+  ShortTermMemory,
+} from "../lib/memory";
 import { ConceptMap } from "./ConceptMap";
 import { FigureView } from "./FigureView";
 import { AttentionAnimation } from "./AttentionAnimation";
 import { RecallPanel } from "./RecallPanel";
+import { CoachPanel, type CoachRequest } from "./CoachPanel";
+import { JourneyPanel } from "./JourneyPanel";
 
 interface SidePanelProps {
   digest: Digest;
@@ -26,22 +43,38 @@ interface SidePanelProps {
   selectedConceptId: string | null;
   tab: SideTab;
   llmSettings: LlmSettings;
+  serverStatus: ServerKeyStatus;
   progress: ReadingProgress;
+  activeMeta: CurrentTextMeta;
+  memory: LongTermMemory;
+  session: ShortTermMemory;
+  memoryPrompt: string;
+  coachRequest: CoachRequest | null;
   onTabChange: (tab: SideTab) => void;
   onSelectAnnotation: (id: string, scroll?: boolean) => void;
   onSelectConcept: (id: string | null) => void;
   onAnswer: (question: Digest["quiz"][number], selected: number) => void;
   onResetQuiz: () => void;
   onOpenSettings: () => void;
+  onAskStart: (action: CoachAction, meta: CurrentTextMeta, query: string) => void;
+  onTurn: (turn: ChatTurn) => void;
+  onFeedback: (outcome: FeedbackOutcome, meta: CurrentTextMeta, answer: string) => void;
+  onPath: (path: LearningPath) => void;
+  onSaveReflection: (entry: Omit<ReflectionEntry, "id" | "at" | "docId" | "sessionId">) => void;
+  onSaveFact: (text: string, source?: string) => void;
+  onSetPreferences: (prefs: { style?: string; pace?: string }) => void;
+  onOpenCoach: (question: string) => void;
 }
 
 const TABS: { id: SideTab; label: string; icon: typeof BookOpen }[] = [
   { id: "brief", label: "Brief", icon: BookOpen },
   { id: "notes", label: "Notes", icon: MessageSquare },
+  { id: "coach", label: "Coach", icon: Sparkles },
   { id: "map", label: "Map", icon: Network },
   { id: "figures", label: "Figures", icon: Layers },
   { id: "animate", label: "Animate", icon: PlayCircle },
   { id: "recall", label: "Recall", icon: Brain },
+  { id: "journey", label: "Journey", icon: Compass },
 ];
 
 interface AskState {
@@ -56,13 +89,27 @@ export function SidePanel({
   selectedConceptId,
   tab,
   llmSettings,
+  serverStatus,
   progress,
+  activeMeta,
+  memory,
+  session,
+  memoryPrompt,
+  coachRequest,
   onTabChange,
   onSelectAnnotation,
   onSelectConcept,
   onAnswer,
   onResetQuiz,
   onOpenSettings,
+  onAskStart,
+  onTurn,
+  onFeedback,
+  onPath,
+  onSaveReflection,
+  onSaveFact,
+  onSetPreferences,
+  onOpenCoach,
 }: SidePanelProps) {
   const [askQuestion, setAskQuestion] = useState("");
   const [ask, setAsk] = useState<AskState | null>(null);
@@ -109,24 +156,29 @@ export function SidePanel({
 
   const runAsk = async () => {
     if (!activeAnnotation) return;
-    if (!hasCredentials(llmSettings)) {
+    if (!canCallModel(llmSettings, serverStatus)) {
       setAsk({
         forId: activeAnnotation.id,
         status: "error",
-        text: "No model key is saved yet. Open Settings to paste a DeepSeek key (default) or an OpenRouter key. The bundled digest works without a key.",
+        text: "No model key is ready. Open Settings to paste a key, or set DEEPSEEK_API_KEY / OPENROUTER_API_KEY in .env on the local server. The bundled digest works without a key.",
       });
       return;
     }
     setAsk({ forId: activeAnnotation.id, status: "loading", text: "" });
     try {
-      const text = await explainAnnotation(llmSettings, {
-        documentTitle: digest.title,
-        quote: activeAnnotation.anchor,
-        note: activeAnnotation.note,
-        why: activeAnnotation.why,
-        question:
-          askQuestion.trim() || "Explain this more clearly and give one concrete example.",
-      });
+      const text = await explainAnnotation(
+        llmSettings,
+        {
+          documentTitle: digest.title,
+          quote: activeAnnotation.anchor,
+          note: activeAnnotation.note,
+          why: activeAnnotation.why,
+          question:
+            askQuestion.trim() || "Explain this more clearly and give one concrete example.",
+          memoryPrompt,
+        },
+        serverStatus,
+      );
       setAsk({ forId: activeAnnotation.id, status: "done", text });
     } catch (err) {
       setAsk({
@@ -213,10 +265,48 @@ export function SidePanel({
               </button>
             </div>
             <p className="brief-foot">
-              {digest.annotations.length} margin marks · {digest.concepts.length} concepts · {digest.quiz.length} recall checks ·{" "}
+              {digest.annotations.length} margin marks Â· {digest.concepts.length} concepts Â· {digest.quiz.length} recall checks Â·{" "}
               {counts.secure}/{digest.concepts.length} concepts secure
             </p>
           </div>
+        )}
+
+        {tab === "coach" && (
+          <CoachPanel
+            digest={digest}
+            meta={activeMeta}
+            activeAnnotation={activeAnnotation}
+            settings={llmSettings}
+            serverStatus={serverStatus}
+            memoryPrompt={memoryPrompt}
+            session={session}
+            request={coachRequest}
+            onOpenSettings={onOpenSettings}
+            onAskStart={onAskStart}
+            onTurn={onTurn}
+            onFeedback={onFeedback}
+            onPath={onPath}
+          />
+        )}
+
+        {tab === "journey" && (
+          <JourneyPanel
+            digest={digest}
+            meta={activeMeta}
+            selectedConceptId={selectedConceptId}
+            progress={progress}
+            memory={memory}
+            session={session}
+            settings={llmSettings}
+            serverStatus={serverStatus}
+            memoryPrompt={memoryPrompt}
+            onOpenSettings={onOpenSettings}
+            onSaveReflection={onSaveReflection}
+            onSaveFact={onSaveFact}
+            onSavePath={onPath}
+            onSetPreferences={onSetPreferences}
+            onOpenCoach={onOpenCoach}
+          />
         )}
 
         {tab === "notes" && (
@@ -226,7 +316,7 @@ export function SidePanel({
                 <div className="note-detail-top">
                   <div className="hover-kicker">
                     <span className="kind-dot" />
-                    {KIND_META[activeAnnotation.kind].label} · p. {activeAnnotation.page}
+                    {KIND_META[activeAnnotation.kind].label} Â· p. {activeAnnotation.page}
                   </div>
                   <button
                     type="button"
@@ -292,19 +382,19 @@ export function SidePanel({
                       onClick={() => void runAsk()}
                     >
                       <Sparkles size={14} />
-                      {askMatches?.status === "loading" ? "Thinking…" : "Explain more"}
+                      {askMatches?.status === "loading" ? "Thinkingâ€¦" : "Explain more"}
                     </button>
                     <button type="button" className="btn btn-ghost btn-sm" onClick={onOpenSettings}>
-                      {hasCredentials(llmSettings) ? "Model settings" : "Add a model key"}
+                      {canCallModel(llmSettings, serverStatus) ? "Model settings" : "Add a model key"}
                     </button>
                     <span className="ask-provider">
-                      {llmSettings.provider === "deepseek" ? "DeepSeek" : "OpenRouter"} ·{" "}
+                      {llmSettings.provider === "deepseek" ? "DeepSeek" : "OpenRouter"} Â·{" "}
                       {llmSettings.model || "default model"}
                     </span>
                   </div>
                   {askMatches && (
                     <div className={`ask-result ask-${askMatches.status}`}>
-                      {askMatches.status === "loading" && <div className="ask-loading">Asking the model, grounding on the quote…</div>}
+                      {askMatches.status === "loading" && <div className="ask-loading">Asking the model, grounding on the quoteâ€¦</div>}
                       {askMatches.status === "error" && (
                         <>
                           <div>{askMatches.text}</div>
@@ -425,14 +515,14 @@ export function SidePanel({
             <div className="eyebrow">Generated animations</div>
             <h3>Watch attention do its job</h3>
             <p className="pane-intro">
-              One interactive toy, enough to feel the operation. Use the query chips and step through score → softmax → mix.
+              One interactive toy, enough to feel the operation. Use the query chips and step through score â†’ softmax â†’ mix.
             </p>
             {digest.animations.map((anim) =>
               anim.kind === "attention-flow" ? (
                 <AttentionAnimation key={anim.id} title={anim.title} caption={anim.caption} />
               ) : (
                 <div key={anim.id} className="empty-box">
-                  No renderer registered for animation kind “{anim.kind}”.
+                  No renderer registered for animation kind â€œ{anim.kind}â€.
                 </div>
               ),
             )}
@@ -458,3 +548,4 @@ export function SidePanel({
     </aside>
   );
 }
+

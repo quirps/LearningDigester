@@ -4,19 +4,25 @@ Local-first reading copilot: PDF page -> digest -> hover margin notes, concept m
 
 ## Commands
 
+- Private local tools: `.\scripts\dev-env.ps1` prepends gitignored `.tools\node`, `.tools\rust-standalone\bin`, and `.tools\mingw\bin` and sets `CARGO_HOME` only in that shell. Keep toolchains inside `.tools` (discrete, no system install).
 - Install: `npm install`
 - Typecheck + web build: `npm run build`
 - Dev server: `npm run dev` (port 5173). Never run it untracked; use the AIUniverse launcher or a harness job.
-- Preview: `npm run preview` (port 4173)
+- Preview: `npm run preview` (port 4173). The Vite config includes a server-side `/api/llm` proxy that reads `.env` (never bundled).
 - Browser smoke (needs preview running): `npm run smoke -- http://127.0.0.1:4173/`
+- Interactive live smoke (needs preview + `.env` for AI checks): `npm run smoke:interactive -- http://127.0.0.1:4173/`
 - Extract page text: `npm run extract -- <pdf> <out.json>`
 - Validate a digest: `npm run validate -- <digest.json> <pages-text.json>`
 - Generate a digest: `npm run digest -- <pdf>` (needs `DEEPSEEK_API_KEY`, or `OPENROUTER_API_KEY` + `--provider openrouter`)
-- Desktop: `npm run desktop:dev`, `npm run desktop:build:nsis`
+- Desktop build (local private Rust/GNU): `.\scripts\build-desktop.ps1`; run built exe: `.\scripts\run-desktop.ps1` (use `-DebugPort 9222` for CDP smoke)
+- Desktop smoke (running desktop with remote debugging): `npm run smoke:desktop -- 9222`
+- Comprehensive uninstall: `.\scripts\uninstall.ps1 -DryRun` then without `-DryRun` (add `-Force` to skip prompt, `-KeepRepo` to keep source)
 
 ## Rules
 
-- Never commit API keys, `.env`, or `.ai/digest-work/`. Only `.env.example` is tracked.
+- Never commit API keys, `.env`, `.tools/`, or `.ai/digest-work/`. Only `.env.example` is tracked. Local `.env` keys come from the machine's opencode auth; never print or copy them.
+- Keep the desktop path live: Tauri Rust commands `chat_completion` / `provider_key_status` in `src-tauri/src/lib.rs` read env or `.env`; the web preview uses the Vite `/api/llm` proxy. Do not expose keys in frontend code or logs.
+- Every new reading interaction should feed the memory/reflection system (`src/lib/memory.ts`) and keep the current-text meta tag (`src/lib/context.ts`, `PdfReader.tsx`) updated.
 - Every annotation anchor must be a verbatim contiguous quote from its declared page. Run `validate-digest.mjs` and the smoke test after changing a digest or anchor logic. Missing anchors are dropped silently at render time, so tests are the guard.
 - Do not add code from projects without a permissive license. PaperSprint has no license file; use it as a UX reference only. ReadAny (GPL-3.0) and Readest/Open Paper (AGPL-3.0) are references, not copy sources.
 - Keep the hybrid annotation model: pre-marked map + marks, depth on hover/click. Do not turn on wall-to-wall auto notes by default.
@@ -28,14 +34,16 @@ Local-first reading copilot: PDF page -> digest -> hover margin notes, concept m
 ## Where things live
 
 - App state and imports: `src/App.tsx`
-- PDF rendering and hover highlights: `src/components/PdfReader.tsx`, `src/lib/anchors.ts`
-- Sidebar views: `src/components/SidePanel.tsx` and siblings
-- Model settings: `src/lib/llm.ts`, `src/components/SettingsModal.tsx`
+- PDF rendering, selectable text layer, right-click menu, meta callbacks: `src/components/PdfReader.tsx`, `src/lib/anchors.ts`, `src/lib/context.ts`
+- Sidebar views: `src/components/SidePanel.tsx`; live coach `src/components/CoachPanel.tsx`; journey/memory/path `src/components/JourneyPanel.tsx`, `src/components/LearningPathView.tsx`
+- Model settings + Rust/HTTP bridges: `src/lib/llm.ts`, `src/components/SettingsModal.tsx`, `src-tauri/src/lib.rs`, `vite.config.ts`
+- Memory / active learning / reflections: `src/lib/memory.ts` (`ld.memory.v1`, `ld.session.v1.<docId>`)
 - Local progress: `src/lib/storage.ts` (`ld.progress.<digestId>`, `ld.llm.v1`)
 - Digest pipeline: `scripts/digest.mjs`
-- Desktop shell: `src-tauri/` (Tauri 2; config in `src-tauri/tauri.conf.json`)
+- Desktop shell + private toolchain: `src-tauri/` (Tauri 2; config in `src-tauri/tauri.conf.json`), `.tools/` (gitignored), `scripts/dev-env.ps1`, `scripts/build-desktop.ps1`, `scripts/run-desktop.ps1`
+- Uninstall: `scripts/uninstall.ps1` (this repo); Photo Pipeline uses `kit/deploy/uninstall.ps1` (+ install-root copy)
 - Prior-art rationale: `docs/landscape.md`
-- Last verified evidence: `docs/smoke-report.json`, `docs/screenshots/`
+- Last verified evidence: `docs/smoke-report.json`, `docs/interactive-smoke-report.json`, `docs/desktop-smoke-report.json`, `docs/screenshots/`
 
 ## Known gotchas
 
@@ -44,3 +52,7 @@ Local-first reading copilot: PDF page -> digest -> hover margin notes, concept m
 - The `page.render` call needs `canvasContext` + `viewport`; TypeScript types come from `pdfjs-dist/types/src/display/api` for `TextItem`.
 - `npm run build` prints Vite chunk-size warnings (Mermaid is large). They are warnings, not failures.
 - Tauri CLI was installed as a dev dependency; invoke it as `npm run tauri -- <args>` or through the npm scripts.
+- Rust/Cargo are NOT on the system PATH. Use `.tools` and `scripts/dev-env.ps1`; rustup-init crashed here, so the standalone 1.100.1 GNU toolchain is used. GNU linker warns about multiple manifests; build still succeeds.
+- `.env` is local-only and read by the Vite plugin (browser preview) and the Rust command (desktop, searching cwd and exe ancestors for `.env`).
+- The desktop smoke needs WebView2 remote debugging: launch with `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="--remote-debugging-port=9222"` (script `run-desktop.ps1 -DebugPort 9222`).
+- Background preview/desktop session daemons are launched through a watchdog that stops them at 17:00 local time; use background daemons, never foreground blocking hosts.

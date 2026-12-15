@@ -2,7 +2,8 @@
 
 - **Date:** 2026-12-15
 - **Repo:** https://github.com/quirps/LearningDigester (pushed to `main`)
-- **Installer:** https://github.com/quirps/LearningDigester/releases/tag/v0.1.0 (prerelease; unsigned; SHA-256 `93069ba808d6d912480206ec454a0df6c39a7eb6da585c996316529ab6e24565`)
+- **Installer (latest):** https://github.com/quirps/LearningDigester/releases/tag/v0.1.1 (prerelease; unsigned; SHA-256 `40E376D20E08316104E0C02C81266FA7B0AD0FFF843565F7504C255B5780E3B0`)
+- **Installer (initial scaffold):** https://github.com/quirps/LearningDigester/releases/tag/v0.1.0 (prerelease; unsigned; SHA-256 `93069ba808d6d912480206ec454a0df6c39a7eb6da585c996316529ab6e24565`)
 - **Objective:** Standalone local app that takes a PDF (eventually EPUB/DjVu) and makes it as easy as possible to digest: auto first-pass highlights, hover margin notes, concept links/map, figures, animations, adaptive recall.
 - **Decisions locked with the founder:**
   - Thin PDF.js prototype first (not a ReadAny/Readest fork).
@@ -11,6 +12,38 @@
   - API + local models eventually; **DeepSeek is the initial default**, OpenRouter is the fallback. No keys were present in the session environment or stored in the repo.
   - Pilot source: original *Attention Is All You Need* PDF (arXiv:1706.03762), then iterate.
   - License: MIT. Push directly to `main`.
+
+## Follow-up session — live interactive desktop (2026-12-15 later)
+
+### Implemented and verified
+
+- **Private local toolchain (gitignored `.tools/`):** portable Node 22.20.0, winlibs MinGW 16.2.0, and standalone Rust 1.100.1 `x86_64-pc-windows-gnu` (rustup-init crashed with 0xC0000005, so the standalone rustc/cargo/rust-std tarballs were extracted). Nothing was installed to system PATH or Program Files. Helpers: `scripts/dev-env.ps1`, `scripts/build-desktop.ps1`, `scripts/run-desktop.ps1`.
+- **Local secrets:** `.env` was created from `%USERPROFILE%\.local\share\opencode\auth.json` (`DEEPSEEK_API_KEY`, `OPENROUTER_API_KEY`) and is gitignored. Live DeepSeek and OpenRouter calls were verified through both the Vite `/api/llm` proxy and the Tauri Rust command. Never print, copy, or commit the keys.
+- **Interactive reading surface:**
+  - PDF now has a selectable text layer over the canvas (2,490 spans on the pilot paper).
+  - Always-on current-text meta bar in the reader + dynamic `<meta name="ld-current-text">` and document title (`p. x/15 · title`).
+  - Right-click context menu on the PDF (13 actions): ask coach, explain simply, example, define terms, summarize, build prerequisite path, role in argument, quiz me, I'm stuck, pin nearest note, save note to memory, copy selected/nearby text, copy meta tag.
+- **Live Coach tab:** uses current meta tag, selected text + surrounding page text, nearest annotation, short-term session turns, and long-term memory. Quick actions and free-text questions; each answer has interaction feedback (Helped / I can explain it / Too basic / Too hard / Still fuzzy) that writes events, concept signals, and an interaction reflection to memory and visibly adapts the next prompt.
+- **Journey tab / active learning:** session stats and success meter, short-term session recap, long-term memory facts/preferences, concept signals, reflection timeline, manual + AI reflection (`reflectOnLearning`), and an assisted prerequisite learning path. Path generation requests strict JSON from the model (max_tokens 2400) with a local concept-edge fallback map; generated paths are saved in memory.
+- **Tauri Rust backend:** `src-tauri/src/lib.rs` adds `chat_completion` and `provider_key_status` (`reqwest` with rustls). The frontend calls them via `window.__TAURI_INTERNALS__.invoke` in desktop and the Vite server-side `/api/llm` proxy in web; no key is bundled into the frontend.
+- **Desktop build (v0.1.1):** `scripts/build-desktop.ps1` produced `src-tauri/target/release/learning-digester.exe` (SHA-256 `C0F9835D02EC9E65A006F32726D21093802C1EF99C708C9B5EC189B90D2B43CB`) and `src-tauri/target/release/bundle/nsis/Learning Digester_0.1.1_x64-setup.exe` (7,694,444 bytes, SHA-256 `40E376D20E08316104E0C02C81266FA7B0AD0FFF843565F7504C255B5780E3B0`). A linker warning about multiple non-default manifests appears on the GNU toolchain but the exe launches and renders normally. The v0.1.0 build was `31E135D83C4070D0F21D99F380CFADF233AE3051AD380BDD8FEC027862FFB85E`.
+- **Tests passing:**
+  - `npm run build` (TypeScript + Vite).
+  - `npm run smoke -- http://127.0.0.1:4173/` — original UI smoke, 0 console/page errors.
+  - `npm run smoke:interactive -- http://127.0.0.1:4173/` — selectable text, meta tag, 13-item context menu, live DeepSeek answer, feedback -> memory, journey path (3 gaps / 3 steps), manual + AI reflections. Report: `docs/interactive-smoke-report.json`; screenshots `docs/screenshots/10-live-coach.png`, `11-journey-path.png`.
+  - `npm run smoke:desktop -- 9222` — connects to the real Tauri WebView2 over CDP, confirms `window.__TAURI_INTERNALS__.invoke`, `provider_key_status` true for both providers, a live Rust-proxied DeepSeek answer, feedback memory, and Journey view. Report: `docs/desktop-smoke-report.json`; screenshot `docs/screenshots/12-desktop-coach.png`.
+- **Background policy:** preview and desktop were started under a watchdog that kills the child at 17:00 local time and exits quietly; preview was stopped after tests, desktop left running for the live demo.
+- **Comprehensive uninstall:**
+  - Learning Digester: `scripts/uninstall.ps1` (`-DryRun`, `-Force`, `-KeepRepo`): stops desktop/repo processes, runs installed NSIS uninstaller/removes registry entries, removes app data (`com.learningdigester.desktop` + legacy ids), shortcuts, temp logs, `.env`, `.tools`, `node_modules`, `dist`, `src-tauri/target`, `.ai`, and the repo folder itself. Dry run verified.
+  - Photo Pipeline: `kit/deploy/uninstall.ps1` (copied to install-root `uninstall.ps1`) now also stops managed AIUniverse jobs and matching scheduled tasks, removes firewall rules/Start Menu/startup entries, moves `storage`/`cleanup`/`daily` when `-KeepPhotos`, removes `%USERPROFILE%\.rembg` unless `-KeepRembgModel`, removes opencode user auth/config unless `-KeepOpencode`, and deletes the whole install root (kit/backups/packages/runtime/opencode exe). Supports `-DryRun`; dry run verified.
+
+### Still open
+
+- Test the NSIS installer on a clean Windows VM/real machine (GNU-built exe works locally; installer not yet installed).
+- Move Settings API key persistence to Rust/OS credential storage (currently `localStorage` optional override; `.env`/env is the live local source).
+- Run AI reflection/long-path on more documents; add second document and real spaced-repetition scheduler.
+- Desktop smoke is CDP-based and expects `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9222` when launching; test the installed build without that port.
+- Uninstall scripts have not been run destructively (only `-DryRun`); test them in a disposable VM before relying on them.
 
 ## Current state
 

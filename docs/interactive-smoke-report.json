@@ -1,0 +1,64 @@
+{
+  "baseUrl": "http://127.0.0.1:4173/",
+  "aiReady": true,
+  "steps": {
+    "textLayer": {
+      "spans": 2490,
+      "metaBarText": "p. 1 · Attention Is All You Need · CLAIM · The whole paper in one sentence · attention+encoder-decoder · \"We propose a new simple network architecture, the Transformer, based solely on attention mechanisms, dispensi…\"",
+      "headMeta": "p. 1 · Attention Is All You Need · CLAIM · The whole paper in one sentence · attention+encoder-decoder · \"We propose a new simple network architecture, the Transformer, based solely on attention mechanisms, dispensi…\""
+    },
+    "selection": {
+      "text": "Attention Is All You Need",
+      "x": 507.859375,
+      "y": 373.203125
+    },
+    "contextMenu": {
+      "items": 13,
+      "disabled": 1,
+      "head": "Attention Is All You Need"
+    },
+    "liveCoach": {
+      "turns": 2,
+      "answerChars": 1080,
+      "metaShown": "p. 1 · Attention Is All You Need · \"Attention Is All You Need\"",
+      "answerPreview": "The highlighted text is just the paper's title: **\"Attention Is All You Need.\"** It's a deliberate pun — the authors are claiming that *attention* (a mechanism "
+    },
+    "feedback": {
+      "adaptNote": "Saved to memory. The coach will match this depth and raise the challenge next.",
+      "memoryOk": {
+        "events": 4,
+        "feedbackEvents": 1,
+        "reflections": 1,
+        "sessionTurns": 2
+      }
+    },
+    "journey": {
+      "stats": 4,
+      "pathView": 1,
+      "localPrereqs": 5,
+      "reflectionRowsBefore": 1
+    },
+    "aiPath": {
+      "source": "ASSISTED PATH · GENERATED",
+      "counts": "3 gaps · 3 steps",
+      "gaps": 3,
+      "steps": 3,
+      "target": "Self-attention"
+    },
+    "reflection": {
+      "rows": 2,
+      "stored": {
+        "reflections": 2,
+        "paths": 1,
+        "facts": 0
+      }
+    },
+    "aiReflection": {
+      "rows": 3,
+      "preview": "Your learning is off to a strong start — the concept-map bridge clearly worked for attention, and you're giving useful feedback (100% helpful, no confusion flag"
+    }
+  },
+  "consoleErrors": [],
+  "pageErrors": [],
+  "ok": true
+}

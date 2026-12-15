@@ -1,15 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { FileJson, Filter, FolderOpen, Settings, X } from "lucide-react";
-import type { Digest, QuizQuestion, SideTab } from "./types";
+import { Compass, FileJson, Filter, FolderOpen, Route, Settings, Sparkles, Tag, X } from "lucide-react";
+import type { Digest, LearningPath, QuizQuestion, SideTab } from "./types";
 import { PdfReader } from "./components/PdfReader";
 import { SidePanel } from "./components/SidePanel";
 import { SettingsModal } from "./components/SettingsModal";
+import type { CoachRequest } from "./components/CoachPanel";
 import { KIND_META, KIND_ORDER } from "./lib/labels";
 import {
-  hasCredentials,
+  canCallModel,
+  fetchServerKeyStatus,
   loadLlmSettings,
   saveLlmSettings,
+  type CoachAction,
   type LlmSettings,
+  type ServerKeyStatus,
 } from "./lib/llm";
 import {
   emptyProgress,
@@ -19,9 +23,51 @@ import {
   saveProgress,
   type ReadingProgress,
 } from "./lib/storage";
+import {
+  defaultMeta,
+  metaTagText,
+  shortenText,
+  type CurrentTextMeta,
+} from "./lib/context";
+import {
+  appendEvent,
+  appendFact,
+  appendPath,
+  appendReflection,
+  appendSessionEvent,
+  appendTurn,
+  buildMemoryPrompt,
+  loadLongTerm,
+  loadShortTerm,
+  makeEvent,
+  makeFact,
+  makeReflection,
+  outcomeToReflection,
+  saveLongTerm,
+  saveShortTerm,
+  setSessionPage,
+  signalConcepts,
+  type ChatTurn,
+  type FeedbackOutcome,
+  type LongTermMemory,
+  type ReflectionEntry,
+  type ShortTermMemory,
+} from "./lib/memory";
 
 const DEFAULT_DIGEST_URL = "/digests/attention-is-all-you-need.json";
 const DEFAULT_PDF_URL = "/papers/attention-is-all-you-need.pdf";
+
+const AI_ACTIONS = new Set<CoachAction>([
+  "ask",
+  "explain",
+  "example",
+  "define",
+  "summary",
+  "prereq",
+  "quiz",
+  "confused",
+  "context",
+]);
 
 function isDigest(value: unknown): value is Digest {
   if (!value || typeof value !== "object") return false;
@@ -55,11 +101,51 @@ export default function App() {
   const [progress, setProgress] = useState<ReadingProgress>(emptyProgress());
   const [progressReady, setProgressReady] = useState(false);
   const [llmSettings, setLlmSettings] = useState<LlmSettings>(() => loadLlmSettings());
+  const [serverStatus, setServerStatus] = useState<ServerKeyStatus>({ deepseek: false, openrouter: false });
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [memory, setMemory] = useState<LongTermMemory>(() => loadLongTerm());
+  const [session, setSession] = useState<ShortTermMemory | null>(null);
+  const [activeMeta, setActiveMeta] = useState<CurrentTextMeta | null>(null);
+  const [coachRequest, setCoachRequest] = useState<CoachRequest | null>(null);
   const objectUrlRef = useRef<string | null>(null);
   const digestInputRef = useRef<HTMLInputElement>(null);
   const pdfInputRef = useRef<HTMLInputElement>(null);
+  const memoryRef = useRef(memory);
+  const sessionRef = useRef<ShortTermMemory | null>(session);
+  const startedSessionRef = useRef<string | null>(null);
+  const prevPageRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    memoryRef.current = memory;
+  }, [memory]);
+  useEffect(() => {
+    sessionRef.current = session;
+  }, [session]);
+  useEffect(() => {
+    saveLongTerm(memory);
+  }, [memory]);
+  useEffect(() => {
+    if (session) saveShortTerm(session);
+  }, [session]);
+
+  function commitMemory(next: LongTermMemory) {
+    memoryRef.current = next;
+    setMemory(next);
+  }
+  function commitSession(next: ShortTermMemory) {
+    sessionRef.current = next;
+    setSession(next);
+  }
+
+  function trackEvent(input: Omit<Parameters<typeof makeEvent>[2], "id" | "at" | "sessionId" | "docId">) {
+    const sess = sessionRef.current;
+    const doc = digest;
+    if (!sess || !doc) return;
+    const event = makeEvent(sess, doc.id, input);
+    commitSession(appendSessionEvent(sess, event));
+    commitMemory(appendEvent(memoryRef.current, event));
+  }
 
   function applyDigest(next: Digest, pdfOverride?: string) {
     setDigest(next);
@@ -71,8 +157,17 @@ export default function App() {
     const saved = loadProgress(next.id);
     setProgress(saved);
     setProgressReady(true);
-    setInitialPage(saved.lastPage && saved.lastPage > 1 ? saved.lastPage : 1);
-    setPage(saved.lastPage || 1);
+    const initial = saved.lastPage && saved.lastPage > 1 ? saved.lastPage : 1;
+    setInitialPage(initial);
+    setPage(initial);
+    const nextMemory = loadLongTerm();
+    commitMemory(nextMemory);
+    const nextSession = loadShortTerm(next.id);
+    nextSession.currentPage = saved.lastPage || 1;
+    commitSession(nextSession);
+    startedSessionRef.current = null;
+    prevPageRef.current = null;
+    setActiveMeta(defaultMeta(next, saved.lastPage || 1));
   }
 
   useEffect(() => {
@@ -95,6 +190,16 @@ export default function App() {
   }, [loadAttempt]);
 
   useEffect(() => {
+    let cancelled = false;
+    fetchServerKeyStatus().then((status) => {
+      if (!cancelled) setServerStatus(status);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
     if (!digest || !progressReady) return;
     saveProgress(digest.id, { ...progress, lastPage: page, activeTab: tab });
   }, [digest, progress, page, tab, progressReady]);
@@ -111,10 +216,68 @@ export default function App() {
     };
   }, []);
 
+  useEffect(() => {
+    if (!digest || !session) return;
+    if (startedSessionRef.current === session.sessionId) return;
+    startedSessionRef.current = session.sessionId;
+    trackEvent({ type: "session-start", page: session.currentPage });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [digest, session?.sessionId]);
+
+  useEffect(() => {
+    if (!digest) return;
+    setActiveMeta((prev) => {
+      if (prev && prev.documentId === digest.id && prev.page === page) return prev;
+      return defaultMeta(digest, page);
+    });
+    const sess = sessionRef.current;
+    if (sess) commitSession(setSessionPage(sess, page));
+    if (prevPageRef.current !== null && prevPageRef.current !== page) {
+      trackEvent({ type: "page", page });
+    }
+    prevPageRef.current = page;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [page, digest]);
+
+  useEffect(() => {
+    if (!digest || !activeAnnotationId) return;
+    const annotation = digest.annotations.find((a) => a.id === activeAnnotationId);
+    if (!annotation) return;
+    setActiveMeta((prev) => ({
+      ...(prev && prev.documentId === digest.id ? prev : defaultMeta(digest, annotation.page)),
+      page: annotation.page,
+      annotationId: annotation.id,
+      annotationTitle: annotation.title,
+      annotationKind: annotation.kind,
+      conceptIds: annotation.concepts,
+      nearbyText: annotation.anchor,
+      selection: annotation.anchor,
+      source: "page",
+    }));
+  }, [activeAnnotationId, digest]);
+
+  useEffect(() => {
+    if (!activeMeta) return;
+    let el = document.head.querySelector<HTMLMetaElement>('meta[name="ld-current-text"]');
+    if (!el) {
+      el = document.createElement("meta");
+      el.setAttribute("name", "ld-current-text");
+      document.head.appendChild(el);
+    }
+    el.setAttribute("content", metaTagText(activeMeta));
+    if (digest) document.title = `p. ${activeMeta.page}/${numPages} · ${digest.title} — Learning Digester`;
+  }, [activeMeta, digest, numPages]);
+
   const selectedConcept = useMemo(
     () => digest?.concepts.find((c) => c.id === selectedConceptId) ?? null,
     [digest, selectedConceptId],
   );
+
+  const memoryPrompt = useMemo(() => {
+    if (!digest || !session) return "";
+    const labels = Object.fromEntries(digest.concepts.map((c) => [c.id, c.label]));
+    return buildMemoryPrompt(memory, session, labels);
+  }, [digest, memory, session]);
 
   function handleSelectAnnotation(id: string, scroll = false) {
     if (id === activeAnnotationId && !scroll) {
@@ -124,6 +287,16 @@ export default function App() {
     setActiveAnnotationId(id);
     setTab("notes");
     if (scroll) setScrollTarget({ id, nonce: Date.now() });
+    const annotation = digest?.annotations.find((a) => a.id === id);
+    if (annotation && digest) {
+      trackEvent({
+        type: "annotation",
+        page: annotation.page,
+        annotationId: annotation.id,
+        conceptIds: annotation.concepts,
+        text: annotation.title,
+      });
+    }
   }
 
   function handleSelectConcept(id: string | null) {
@@ -133,6 +306,8 @@ export default function App() {
     }
     const next = selectedConceptId === id ? null : id;
     setSelectedConceptId(next);
+    const sess = sessionRef.current;
+    if (sess) commitSession({ ...sess, focusConceptId: next ?? undefined, lastActiveAt: Date.now() });
     if (next && digest) {
       const active = digest.annotations.find((a) => a.id === activeAnnotationId);
       if (active && !active.concepts.includes(next)) setActiveAnnotationId(null);
@@ -140,9 +315,172 @@ export default function App() {
   }
 
   function handleAnswer(question: QuizQuestion, selected: number) {
-    setProgress((prev) =>
-      recordAnswer(prev, question.id, question.concept, selected, selected === question.answer),
+    const correct = selected === question.answer;
+    setProgress((prev) => recordAnswer(prev, question.id, question.concept, selected, correct));
+    trackEvent({
+      type: "answer",
+      page,
+      conceptId: question.concept,
+      conceptIds: [question.concept],
+      outcome: correct ? "helped" : "confused",
+      detail: question.id,
+    });
+    commitMemory(signalConcepts(memoryRef.current, [question.concept], correct ? "helped" : "confused"));
+  }
+
+  function handleOpenCoach(action: CoachAction, meta: CurrentTextMeta, query = "", autoSend = true) {
+    setActiveMeta(meta);
+    setTab("coach");
+    setCoachRequest({
+      nonce: Date.now() + Math.random(),
+      action,
+      meta,
+      query,
+      autoSend,
+    });
+  }
+
+  function handleContextAction(action: string, meta: CurrentTextMeta) {
+    setActiveMeta(meta);
+    if (meta.selection) {
+      trackEvent({
+        type: "selection",
+        page: meta.page,
+        annotationId: meta.annotationId,
+        conceptIds: meta.conceptIds,
+        text: shortenText(meta.selection, 300),
+      });
+    }
+    if (action === "pin") {
+      if (meta.annotationId) handleSelectAnnotation(meta.annotationId, true);
+      else setNotice("No margin note is close to that point.");
+      return;
+    }
+    if (action === "note") {
+      const excerpt = meta.selection || meta.nearbyText;
+      handleSaveFact(`Passage on p. ${meta.page}: "${shortenText(excerpt, 260)}"`, "context-menu");
+      return;
+    }
+    if (AI_ACTIONS.has(action as CoachAction)) {
+      const coachAction = action as CoachAction;
+      handleOpenCoach(coachAction, meta, "", coachAction !== "ask");
+    }
+  }
+
+  function handleAskStart(action: CoachAction, meta: CurrentTextMeta, query: string) {
+    setActiveMeta(meta);
+    trackEvent({
+      type: "ask",
+      page: meta.page,
+      annotationId: meta.annotationId,
+      conceptIds: meta.conceptIds,
+      text: shortenText(`${action}: ${query}`, 300),
+      detail: action,
+    });
+    if (meta.conceptIds.length) {
+      commitMemory(signalConcepts(memoryRef.current, meta.conceptIds, "ask"));
+    }
+    const sess = sessionRef.current;
+    if (sess && meta.conceptIds[0]) {
+      commitSession({ ...sess, focusConceptId: meta.conceptIds[0], lastActiveAt: Date.now() });
+    }
+  }
+
+  function handleTurn(turn: ChatTurn) {
+    const sess = sessionRef.current;
+    if (!sess) return;
+    commitSession(appendTurn(sess, turn));
+  }
+
+  function handleFeedback(outcome: FeedbackOutcome, meta: CurrentTextMeta, answer: string) {
+    const sess = sessionRef.current;
+    const doc = digest;
+    if (!sess || !doc) return;
+    const event = makeEvent(sess, doc.id, {
+      type: "feedback",
+      page: meta.page,
+      annotationId: meta.annotationId,
+      conceptIds: meta.conceptIds,
+      text: shortenText(answer, 260),
+      outcome,
+    });
+    let nextMemory = appendEvent(memoryRef.current, event);
+    nextMemory = signalConcepts(nextMemory, meta.conceptIds, outcome);
+    const reflection = outcomeToReflection(outcome);
+    nextMemory = appendReflection(
+      nextMemory,
+      makeReflection(sess, doc.id, {
+        kind: "interaction",
+        text: reflection.text,
+        outcome: reflection.polarity,
+        tags: [outcome, ...meta.conceptIds],
+      }),
     );
+    if (outcome === "got-it" && meta.annotationTitle) {
+      nextMemory = appendFact(
+        nextMemory,
+        makeFact({
+          docId: doc.id,
+          kind: "insight",
+          text: `Can explain ${meta.annotationTitle} (p. ${meta.page}).`,
+          source: "coach-feedback",
+        }),
+      );
+    }
+    commitMemory(nextMemory);
+    commitSession(appendSessionEvent(sess, event));
+  }
+
+  function handlePath(path: LearningPath) {
+    commitMemory(appendPath(memoryRef.current, path));
+    trackEvent({
+      type: "path",
+      page: path.page,
+      text: path.target,
+      detail: `${path.gaps.length} gaps, ${path.steps.length} steps`,
+    });
+    setNotice(`Learning path saved: ${path.target}`);
+  }
+
+  function handleSaveReflection(entry: Omit<ReflectionEntry, "id" | "at" | "docId" | "sessionId">) {
+    const sess = sessionRef.current;
+    const doc = digest;
+    if (!sess || !doc) return;
+    const reflection = makeReflection(sess, doc.id, entry);
+    commitMemory(appendReflection(memoryRef.current, reflection));
+    trackEvent({
+      type: "reflection",
+      page,
+      text: shortenText(entry.text, 240),
+      detail: `${entry.kind}/${entry.outcome}`,
+    });
+    setNotice("Reflection saved to long-term memory.");
+  }
+
+  function handleSaveFact(text: string, source?: string) {
+    if (!text.trim()) return;
+    commitMemory(
+      appendFact(
+        memoryRef.current,
+        makeFact({ docId: digest?.id, kind: "note", text: text.trim(), source: source ?? "manual" }),
+      ),
+    );
+    trackEvent({
+      type: "note",
+      page,
+      conceptIds: activeMeta?.conceptIds,
+      text: shortenText(text, 240),
+      detail: source,
+    });
+    setNotice("Saved to long-term memory.");
+  }
+
+  function handleSetPreferences(prefs: { style?: string; pace?: string }) {
+    commitMemory({
+      ...memoryRef.current,
+      preferences: { ...memoryRef.current.preferences, ...prefs },
+      updatedAt: Date.now(),
+    });
   }
 
   async function handleDigestFile(file: File) {
@@ -173,13 +511,13 @@ export default function App() {
     setLlmSettings(next);
     setSettingsOpen(false);
     setNotice(
-      hasCredentials(next)
+      canCallModel(next, serverStatus)
         ? `Model settings saved locally: ${next.provider === "deepseek" ? "DeepSeek" : "OpenRouter"} · ${next.model}`
-        : "Settings saved. No key entered, so Explain more stays offline.",
+        : "Settings saved. No key entered, so live coach stays offline.",
     );
   }
 
-  if (!digest) {
+  if (!digest || !session || !activeMeta) {
     return (
       <div className="app-gate">
         <div className="gate-card">
@@ -203,7 +541,7 @@ export default function App() {
   }
 
   const marksOnPage = digest.annotations.filter((a) => a.page === page).length;
-  const keyMissing = !hasCredentials(llmSettings);
+  const keyMissing = !canCallModel(llmSettings, serverStatus);
 
   return (
     <div className="app">
@@ -289,10 +627,37 @@ export default function App() {
                   <X size={12} />
                 </button>
               ) : (
-                <span className="reader-hint">Hover a mark for its note · click to pin</span>
+                <span className="reader-hint">Select or right-click text for live actions · click a mark to pin</span>
               )}
             </div>
           </div>
+
+          <div className="current-meta-bar" aria-live="polite">
+            <span className="current-meta-icon"><Tag size={13} /> META</span>
+            <code className="current-meta-text" title={metaTagText(activeMeta)}>
+              {metaTagText(activeMeta)}
+            </code>
+            <div className="current-meta-actions">
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => handleOpenCoach("ask", activeMeta, "", false)}
+              >
+                <Sparkles size={13} /> Ask
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => handleOpenCoach("prereq", activeMeta, "", true)}
+              >
+                <Route size={13} /> Prereq path
+              </button>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setTab("journey")}>
+                <Compass size={13} /> Journey
+              </button>
+            </div>
+          </div>
+
           <PdfReader
             key={pdfUrl}
             digest={digest}
@@ -305,6 +670,8 @@ export default function App() {
             onSelectAnnotation={(id) => handleSelectAnnotation(id)}
             onVisiblePage={setPage}
             onNumPages={setNumPages}
+            onMetaChange={setActiveMeta}
+            onContextAction={handleContextAction}
           />
         </main>
 
@@ -314,19 +681,34 @@ export default function App() {
           selectedConceptId={selectedConceptId}
           tab={tab}
           llmSettings={llmSettings}
+          serverStatus={serverStatus}
           progress={progress}
+          activeMeta={activeMeta}
+          memory={memory}
+          session={session}
+          memoryPrompt={memoryPrompt}
+          coachRequest={coachRequest}
           onTabChange={setTab}
           onSelectAnnotation={handleSelectAnnotation}
           onSelectConcept={handleSelectConcept}
           onAnswer={handleAnswer}
           onResetQuiz={() => setProgress((prev) => resetAnswers(prev))}
           onOpenSettings={() => setSettingsOpen(true)}
+          onAskStart={handleAskStart}
+          onTurn={handleTurn}
+          onFeedback={handleFeedback}
+          onPath={handlePath}
+          onSaveReflection={handleSaveReflection}
+          onSaveFact={handleSaveFact}
+          onSetPreferences={handleSetPreferences}
+          onOpenCoach={(question) => handleOpenCoach("ask", activeMeta, question, true)}
         />
       </div>
 
       {settingsOpen && (
         <SettingsModal
           settings={llmSettings}
+          serverStatus={serverStatus}
           onSave={handleSaveSettings}
           onClose={() => setSettingsOpen(false)}
         />

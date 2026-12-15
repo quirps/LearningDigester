@@ -2,6 +2,7 @@
 
 - **Date:** 2026-12-15
 - **Repo:** https://github.com/quirps/LearningDigester (pushed to `main`)
+- **Installer:** https://github.com/quirps/LearningDigester/releases/tag/v0.1.0 (prerelease; unsigned; SHA-256 `93069ba808d6d912480206ec454a0df6c39a7eb6da585c996316529ab6e24565`)
 - **Objective:** Standalone local app that takes a PDF (eventually EPUB/DjVu) and makes it as easy as possible to digest: auto first-pass highlights, hover margin notes, concept links/map, figures, animations, adaptive recall.
 - **Decisions locked with the founder:**
   - Thin PDF.js prototype first (not a ReadAny/Readest fork).

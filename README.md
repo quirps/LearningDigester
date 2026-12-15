@@ -45,6 +45,8 @@ npm run desktop:build:nsis   # Windows NSIS installer (recommended)
 npm run desktop:build   # all bundle targets for the host OS
 ```
 
+Prebuilt installer (unsigned prototype): [Learning Digester v0.1.0 prerelease](https://github.com/quirps/LearningDigester/releases/tag/v0.1.0) — SHA-256 `93069ba808d6d912480206ec454a0df6c39a7eb6da585c996316529ab6e24565`.
+
 Verified in this session: `npm run desktop:build:nsis` produced `src-tauri/target/release/learning-digester.exe` and `src-tauri/target/release/bundle/nsis/Learning Digester_0.1.0_x64-setup.exe` (4.24 MiB). The release exe was launched: window title "Learning Digester", 1456×979, responsive, with the full PDF + sidebar UI rendered (see `docs/screenshots/09-desktop-window.png`). A first build took about 4 minutes (crate download + compile); an incremental rebuild took under a minute. The installer is git-ignored; download it from the repository's Releases page or rebuild it with the command above. Output goes to `src-tauri/target/release/bundle/`.
 
 ## Model keys

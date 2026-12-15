@@ -20,6 +20,7 @@ export function normalizeText(text: string): string {
   return text
     .replace(/[\u2018\u2019]/g, "'")
     .replace(/[\u201C\u201D]/g, '"')
+    .replace(/[\u2010-\u2015\u2212]/g, "-")
     .replace(/\u00ad/g, "")
     .replace(/\s+/g, " ")
     .trim()
@@ -32,6 +33,7 @@ function appendNormalized(raw: string): string {
     const mapped = ch
       .replace(/[\u2018\u2019]/g, "'")
       .replace(/[\u201C\u201D]/g, '"')
+      .replace(/[\u2010-\u2015\u2212]/g, "-")
       .replace(/\u00ad/g, "")
       .toLowerCase();
     for (const c of mapped) {

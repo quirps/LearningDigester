@@ -2,7 +2,8 @@
 
 - **Date:** 2026-12-15
 - **Repo:** https://github.com/quirps/LearningDigester (pushed to `main`)
-- **Installer (latest):** https://github.com/quirps/LearningDigester/releases/tag/v0.1.1 (prerelease; unsigned; SHA-256 `40E376D20E08316104E0C02C81266FA7B0AD0FFF843565F7504C255B5780E3B0`)
+- **Installer (latest):** https://github.com/quirps/LearningDigester/releases/tag/v0.1.2 (prerelease; unsigned; SHA-256 `48B2B6BF57EF9DAA617F1DFE1BCACF91A71517BC5E32499693198CA04C1D61BF`)
+- **Installer (v0.1.1):** https://github.com/quirps/LearningDigester/releases/tag/v0.1.1 (prerelease; unsigned; SHA-256 `40E376D20E08316104E0C02C81266FA7B0AD0FFF843565F7504C255B5780E3B0`)
 - **Installer (initial scaffold):** https://github.com/quirps/LearningDigester/releases/tag/v0.1.0 (prerelease; unsigned; SHA-256 `93069ba808d6d912480206ec454a0df6c39a7eb6da585c996316529ab6e24565`)
 - **Objective:** Standalone local app that takes a PDF (eventually EPUB/DjVu) and makes it as easy as possible to digest: auto first-pass highlights, hover margin notes, concept links/map, figures, animations, adaptive recall.
 - **Decisions locked with the founder:**
@@ -12,6 +13,19 @@
   - API + local models eventually; **DeepSeek is the initial default**, OpenRouter is the fallback. No keys were present in the session environment or stored in the repo.
   - Pilot source: original *Attention Is All You Need* PDF (arXiv:1706.03762), then iterate.
   - License: MIT. Push directly to `main`.
+
+## Follow-up session — interactive prerequisite tree + source swapping (2026-12-15 v0.1.2)
+
+### Implemented and verified
+
+- **Interactive colored prerequisite tree (`src/components/PrerequisiteTree.tsx`):** SVG curved arrows + draggable HTML nodes (7-color palette, layout saved per tree in `ld.tree.layout.v1.<treeId>`), pan/zoom/fit controls, per-tree expansion (`Expand` → full-workspace overlay with `Side panel` swap back), and persisted node positions. Nodes are focusable and clickable; clicking opens the linked source at its deep link. Focused node card gives local traversal (parent / prev sibling / next sibling / children), source download state, Mark complete, Open source, Grow subtree, Coach me.
+- **Sub-trees / drill-down:** `Grow subtree` builds a child prerequisite tree (AI when key ready, local concept-edge fallback otherwise), pushes the parent tree frame, shows breadcrumb path, and `Back`/breadcrumb restores parent tree positions/focus. Parent layout survives via frame + localStorage.
+- **Sources, deep links, local downloads (`src/lib/sources.ts`):** curated `SOURCE_CATALOG` (pilot paper + Bahdanau attention, seq2seq, RNN encoder-decoder arXiv PDFs with direct page/quote deep links; prompt constrains AI sourceIds to the catalog). Source PDFs are force-downloaded to `.ai/sources/` via Vite `/api/source/fetch` and to app data `sources/` via Tauri Rust `download_source`; bytes cached in IndexedDB (`ld-source-cache`) for offline return. Source quotes are highlighted on the linked page (`__focus-link` / `.hl.is-focus`). Source tab bar + Back arrow preserve exact reader scroll/page/selection per place via `tabPlacesRef`/`readerHistory`.
+- **Reader place preservation:** tabs for main paper + open sources; switching via node click/tab/back captures `.reader-scroll` scrollTop + page + annotation/concept selection + meta tag and restores after PDF pages finish rendering. Main progress is only persisted while viewing the main paper.
+- **Rewards + tiered post-paper quiz:** `memory.rewards` (`points`, `completed`, `quiz`) in `src/lib/memory.ts`. Marking prerequisite nodes complete awards +10 (gap) / +8 (step); completing all prerequisites awards a +20 bonus and unlocks the post-paper challenge. `buildPaperQuiz` in `src/lib/llm.ts` generates 6 questions (2 easy/2 medium/2 hard, with local fallback from digest quiz); correct answers award 5/10/15 points once each.
+- **Version:** bumped to `0.1.2`; desktop rebuild produced `src-tauri/target/release/learning-digester.exe` (SHA-256 `A8560F9A97A2DEC4D5D3B1875ADE077A547A9D6BA898B953029014246596117E`) and `Learning Digester_0.1.2_x64-setup.exe` (7,710,336 bytes, SHA-256 `48B2B6BF57EF9DAA617F1DFE1BCACF91A71517BC5E32499693198CA04C1D61BF`).
+- **Verification:** `npm run build`; `npm run smoke -- http://127.0.0.1:4173/`; `npm run smoke:interactive -- http://127.0.0.1:4173/` (tree render/drag/expand, offline source prefetch, deep-link highlight, back-place scroll restore, completion points, subtree/breadcrumb, AI path, AI quiz + answer, reflections); `npm run smoke:desktop -- 9222` (real Tauri WebView2, Rust LLM + Rust `download_source` source deep link and back). Reports: `docs/interactive-smoke-report.json`, `docs/desktop-smoke-report.json`, `docs/smoke-report.json`; screenshots `10-live-coach.png`, `11-journey-tree.png`, `12-desktop-coach.png`, `12-desktop-tree.png`, `13-tree-quiz.png`.
+- **Known follow-ups:** source catalog is small/pilot-specific; arbitrary user-added source URLs work via explicit `sourceUrl` but no catalog UI yet. AI-generated source quotes are constrained to catalog IDs, not validated against downloaded PDFs beyond runtime highlight fallback. Desktop source saves live under Tauri app data `sources/`.
 
 ## Follow-up session — live interactive desktop (2026-12-15 later)
 

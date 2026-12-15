@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import type { Annotation, Digest, LearningPath, SideTab } from "../types";
 import type { CurrentTextMeta } from "../lib/context";
+import type { SourceLink } from "../lib/sources";
 import { KIND_META } from "../lib/labels";
 import { conceptState, masteryCounts, type ReadingProgress } from "../lib/storage";
 import {
@@ -64,6 +65,9 @@ interface SidePanelProps {
   onSaveFact: (text: string, source?: string) => void;
   onSetPreferences: (prefs: { style?: string; pace?: string }) => void;
   onOpenCoach: (question: string) => void;
+  onOpenSource: (source: SourceLink, jump?: { page?: number; quote?: string; label?: string }) => void;
+  onCompleteNode: (info: { treeId: string; nodeId: string; label: string; points: number }) => void;
+  onQuizResult: (info: { key: string; difficulty: string; correct: boolean; points: number }) => void;
 }
 
 const TABS: { id: SideTab; label: string; icon: typeof BookOpen }[] = [
@@ -110,6 +114,9 @@ export function SidePanel({
   onSaveFact,
   onSetPreferences,
   onOpenCoach,
+  onOpenSource,
+  onCompleteNode,
+  onQuizResult,
 }: SidePanelProps) {
   const [askQuestion, setAskQuestion] = useState("");
   const [ask, setAsk] = useState<AskState | null>(null);
@@ -306,6 +313,9 @@ export function SidePanel({
             onSavePath={onPath}
             onSetPreferences={onSetPreferences}
             onOpenCoach={onOpenCoach}
+            onOpenSource={onOpenSource}
+            onCompleteNode={onCompleteNode}
+            onQuizResult={onQuizResult}
           />
         )}
 

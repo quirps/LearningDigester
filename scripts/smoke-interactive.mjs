@@ -148,36 +148,131 @@ try {
   await page.locator(".cm-node", { hasText: "Self-attention" }).first().click();
   await page.waitForSelector(".concept-detail", { timeout: 5000 });
 
+  const localTreeIdBefore = await page.evaluate(() => {
+    const el = document.querySelector(".reader-scroll");
+    if (el) el.scrollTop = 520;
+    return el?.scrollTop ?? 0;
+  });
+  await page.waitForTimeout(450);
+  const mainScrollBefore = await page.evaluate(() => document.querySelector(".reader-scroll")?.scrollTop ?? 0);
+
   await page.locator(".side-tab", { hasText: "Journey" }).click();
-  await page.waitForSelector(".journey-pane", { timeout: 5000 });
+  await page.waitForSelector(".tree-panel", { timeout: 10000 });
+  await page.waitForTimeout(500);
+  const localTreeId = await page.locator(".tree-panel").getAttribute("data-tree-id");
   report.steps.journey = {
     stats: await page.locator(".journey-stats .stat-card").count(),
-    pathView: await page.locator(".journey-pane .path-view").count(),
+    treePanel: await page.locator(".tree-panel").count(),
     localPrereqs: await page.locator(".local-map-node, .local-map-target").count(),
     reflectionRowsBefore: await page.locator(".reflection-row").count(),
   };
+  report.steps.tree = {
+    treeId: localTreeId,
+    target: await page.locator(".tree-head h4").innerText(),
+    nodes: await page.locator(".tree-node").count(),
+    edges: await page.locator(".tree-edge").count(),
+    focusTitle: await page.locator(".tree-focus h4").innerText(),
+  };
+  if (!report.steps.tree.nodes || !report.steps.tree.edges) throw new Error("Prerequisite tree did not render nodes/edges.");
 
-  if (aiReady) {
-    await page.locator(".path-actions .btn", { hasText: "Build assisted path" }).click();
-    await page.waitForFunction(
-      () => {
-        const eyebrow = document.querySelector(".journey-pane .path-head .eyebrow")?.textContent || "";
-        return eyebrow.includes("generated") || Boolean(document.querySelector(".journey-pane .ask-error"));
-      },
-      null,
-      { timeout: 90_000 },
-    );
-    const pathErr = await page.locator(".journey-pane .ask-error").count();
-    if (pathErr) throw new Error(`Build path failed: ${await page.locator(".journey-pane .ask-error").first().innerText()}`);
-    report.steps.aiPath = {
-      source: await page.locator(".journey-pane .path-head .eyebrow").first().innerText(),
-      counts: await page.locator(".journey-pane .path-source").first().innerText(),
-      gaps: await page.locator(".journey-pane .path-gap-card").count(),
-      steps: await page.locator(".journey-pane .path-step").count(),
-      target: await page.locator(".journey-pane .path-head h3").innerText(),
-    };
-    if (!report.steps.aiPath.steps) throw new Error("AI learning path had no steps.");
+  // Wait for automatic source PDF downloads to be cached locally.
+  await page.waitForFunction(
+    () => [...document.querySelectorAll(".tree-node-meta")].some((n) => (n.textContent || "").includes("saved offline")),
+    null,
+    { timeout: 60_000 },
+  );
+  report.steps.tree.savedOffline = await page.locator(".tree-node-meta", { hasText: "saved offline" }).count();
+
+  // Drag a node and confirm its position persists.
+  const gapNode = page.locator('.tree-node[data-node-id="gap-0"]');
+  await gapNode.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(200);
+  const nodeBox = await gapNode.boundingBox();
+  const posBefore = await gapNode.evaluate((el) => ({ left: el.style.left, top: el.style.top }));
+  await page.mouse.move(nodeBox.x + nodeBox.width / 2, nodeBox.y + nodeBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(nodeBox.x + nodeBox.width / 2 + 24, nodeBox.y + nodeBox.height / 2 + 16, { steps: 6 });
+  await page.mouse.up();
+  await page.waitForTimeout(250);
+  const posAfter = await gapNode.evaluate((el) => ({ left: el.style.left, top: el.style.top }));
+  report.steps.tree.drag = {
+    moved: posBefore.left !== posAfter.left || posBefore.top !== posAfter.top,
+    layoutSaved: await page.evaluate(() => Object.keys(localStorage).some((k) => k.startsWith("ld.tree.layout"))),
+  };
+  if (!report.steps.tree.drag.moved) throw new Error("Dragging a prerequisite node did not move it.");
+
+  // Expand/collapse the tree workspace.
+  await page.locator(".tree-expand-btn").click();
+  await page.waitForTimeout(250);
+  const expanded = await page.locator(".tree-panel.is-expanded").count();
+  if (!expanded) throw new Error("Tree did not expand.");
+  await page.waitForTimeout(200);
+  await page.screenshot({ path: `${shotsDir}/11-journey-tree.png` });
+  await page.locator(".tree-expand-btn").click();
+  await page.waitForTimeout(250);
+  report.steps.tree.expandCollapse = { expanded: expanded > 0, collapsed: (await page.locator(".tree-panel.is-expanded").count()) === 0 };
+
+  // Clicking a node downloads/opens the source at its deep link, then Back restores place.
+  await gapNode.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(150);
+  await gapNode.click();
+  await page.waitForFunction(
+    () => {
+      const tab = document.querySelector(".reader-tab.is-on")?.textContent || "";
+      const loading = document.querySelector(".reader-loading");
+      return tab.length > 0 && !tab.includes("Attention Is All You Need") && !loading;
+    },
+    null,
+    { timeout: 60_000 },
+  );
+  await page.waitForTimeout(900);
+  report.steps.tree.sourceJump = {
+    sourceTab: await page.locator(".reader-tab.is-on").innerText(),
+    focusHighlights: await page.locator(".hl.is-focus").count(),
+    backEnabled: !(await page.locator(".reader-back").isDisabled()),
+  };
+  if (!report.steps.tree.sourceJump.focusHighlights) {
+    throw new Error("Source deep link did not highlight the linked snippet.");
   }
+  await page.locator(".reader-back").click();
+  await page.waitForTimeout(1300);
+  const mainScrollAfter = await page.evaluate(() => document.querySelector(".reader-scroll")?.scrollTop ?? 0);
+  report.steps.tree.backPlace = {
+    activeTab: await page.locator(".reader-tab.is-on").innerText(),
+    scrollBefore: mainScrollBefore,
+    scrollAfter: mainScrollAfter,
+    focusNode: await page.locator(".tree-node.is-focused").getAttribute("data-node-id"),
+  };
+  if (Math.abs(mainScrollAfter - mainScrollBefore) > 70) {
+    throw new Error(`Reading place was not restored: ${mainScrollBefore} -> ${mainScrollAfter}`);
+  }
+  if ((await page.locator(".tree-node.is-focused").getAttribute("data-node-id")) !== "gap-0") {
+    throw new Error("Focus did not stay on the node after returning from source.");
+  }
+
+  // Mark the focused prerequisite complete -> points + memory reward.
+  await page.locator(".tree-focus-actions .btn", { hasText: "Mark complete" }).click();
+  await page.waitForSelector(".notice", { timeout: 5000 });
+  report.steps.tree.completion = {
+    notice: await page.locator(".notice").innerText(),
+    points: await page.evaluate(() => JSON.parse(localStorage.getItem("ld.memory.v1") || "{}").rewards?.points ?? 0),
+  };
+  if (!report.steps.tree.completion.points) throw new Error("Completing a prerequisite did not award points.");
+
+  // Grow a child subtree, then go back via breadcrumb and verify parent layout is intact.
+  await page.locator(".tree-focus-actions .btn", { hasText: "Grow subtree" }).click();
+  await page.waitForFunction(() => document.querySelectorAll(".tree-crumb").length > 1, null, { timeout: 90_000 });
+  report.steps.tree.subtree = {
+    crumbs: await page.locator(".tree-crumb").allInnerTexts(),
+    target: await page.locator(".tree-head h4").innerText(),
+    nodes: await page.locator(".tree-node").count(),
+  };
+  await page.locator(".tree-breadcrumb .btn", { hasText: "Back" }).click();
+  await page.waitForFunction(() => document.querySelectorAll(".tree-crumb").length === 1, null, { timeout: 10000 });
+  report.steps.tree.backFromSubtree = {
+    target: await page.locator(".tree-head h4").innerText(),
+    focusNode: await page.locator(".tree-node.is-focused").getAttribute("data-node-id"),
+  };
 
   await page.locator(".reflection-form textarea").fill("I understand attention better after seeing the bridge from the concept map. Still shaky on multi-head.");
   await page.locator(".reflection-form .btn", { hasText: "Save reflection" }).click();
@@ -210,7 +305,63 @@ try {
       preview: (await page.locator(".reflection-row p").first().innerText()).slice(0, 160),
     };
   }
-  await page.screenshot({ path: `${shotsDir}/11-journey-path.png` });
+
+  if (aiReady) {
+    await page.locator(".path-actions .btn", { hasText: "Build assisted path" }).click();
+    await page.waitForFunction(
+      (previousId) => {
+        const panel = document.querySelector(".tree-panel");
+        const id = panel?.getAttribute("data-tree-id") || "";
+        return (id && id !== previousId) || Boolean(document.querySelector(".journey-pane .ask-error"));
+      },
+      localTreeId,
+      { timeout: 90_000 },
+    );
+    const pathErr = await page.locator(".journey-pane .ask-error").count();
+    if (pathErr) throw new Error(`Build path failed: ${await page.locator(".journey-pane .ask-error").first().innerText()}`);
+    await page.waitForTimeout(500);
+    report.steps.aiPath = {
+      treeId: await page.locator(".tree-panel").getAttribute("data-tree-id"),
+      sourceCounts: await page.locator(".tree-node-meta", { hasText: "saved offline" }).count(),
+      nodes: await page.locator(".tree-node").count(),
+      target: await page.locator(".tree-head h4").innerText(),
+    };
+    if (!report.steps.aiPath.nodes) throw new Error("AI prerequisite tree had no nodes.");
+  }
+
+  // Complete all tree nodes in storage, reload, and exercise the unlocked tiered quiz.
+  const quizTreeId = await page.locator(".tree-panel").getAttribute("data-tree-id");
+  const quizNodeIds = await page
+    .locator(".tree-node")
+    .evaluateAll((els) => els.map((el) => el.getAttribute("data-node-id")).filter((id) => id && id !== "target"));
+  await page.evaluate(
+    ({ treeId, nodeIds }) => {
+      const mem = JSON.parse(localStorage.getItem("ld.memory.v1") || "{}");
+      mem.rewards = mem.rewards || { points: 0, completed: {}, quiz: {} };
+      for (const id of nodeIds) {
+        mem.rewards.completed[`${treeId}:${id}`] = { at: Date.now(), treeId, nodeId: id, label: id, points: 10 };
+      }
+      localStorage.setItem("ld.memory.v1", JSON.stringify(mem));
+    },
+    { treeId: quizTreeId, nodeIds: quizNodeIds },
+  );
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.waitForSelector(".text-layer span", { timeout: 20_000 });
+  await page.locator(".side-tab", { hasText: "Journey" }).click();
+  await page.waitForSelector(".tree-quiz", { timeout: 10_000 });
+  await page.locator(".tree-quiz-start .btn").click();
+  await page.waitForSelector(".tree-quiz-card, .tree-quiz .ask-error", { timeout: 90_000 });
+  const quizErr = await page.locator(".tree-quiz .ask-error").count();
+  if (quizErr) throw new Error(`Quiz generation failed: ${await page.locator(".tree-quiz .ask-error").first().innerText()}`);
+  await page.locator(".tree-quiz-option").first().click();
+  await page.waitForSelector(".tree-quiz-explain", { timeout: 5000 });
+  report.steps.paperQuiz = {
+    question: await page.locator(".tree-quiz-card h4").innerText(),
+    difficulty: await page.locator(".tree-quiz-meta .quiz-difficulty").innerText(),
+    explanationShown: await page.locator(".tree-quiz-explain").count(),
+    pointsAfter: await page.evaluate(() => JSON.parse(localStorage.getItem("ld.memory.v1") || "{}").rewards?.points ?? 0),
+  };
+  await page.screenshot({ path: `${shotsDir}/13-tree-quiz.png` });
 } catch (err) {
   report.failure = String(err?.stack || err);
 } finally {

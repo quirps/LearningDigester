@@ -10,7 +10,7 @@
     "selection": {
       "text": "Attention Is All You Need",
       "x": 507.859375,
-      "y": 373.203125
+      "y": 409.203125
     },
     "contextMenu": {
       "items": 13,
@@ -19,9 +19,9 @@
     },
     "liveCoach": {
       "turns": 2,
-      "answerChars": 1080,
+      "answerChars": 1148,
       "metaShown": "p. 1 · Attention Is All You Need · \"Attention Is All You Need\"",
-      "answerPreview": "The highlighted text is just the paper's title: **\"Attention Is All You Need.\"** It's a deliberate pun — the authors are claiming that *attention* (a mechanism "
+      "answerPreview": "The highlighted text is just the paper's title: **\"Attention Is All You Need.\"** It's a deliberate pun on the idiom \"all you need is X\" (as in \"all you need is "
     },
     "feedback": {
       "adaptNote": "Saved to memory. The coach will match this depth and raise the challenge next.",
@@ -34,28 +34,76 @@
     },
     "journey": {
       "stats": 4,
-      "pathView": 1,
+      "treePanel": 1,
       "localPrereqs": 5,
       "reflectionRowsBefore": 1
     },
-    "aiPath": {
-      "source": "ASSISTED PATH · GENERATED",
-      "counts": "3 gaps · 3 steps",
-      "gaps": 3,
-      "steps": 3,
-      "target": "Self-attention"
+    "tree": {
+      "treeId": "local-attention-is-all-you-need-self-attention",
+      "target": "Self-attention",
+      "nodes": 10,
+      "edges": 9,
+      "focusTitle": "Self-attention",
+      "savedOffline": 6,
+      "drag": {
+        "moved": true,
+        "layoutSaved": true
+      },
+      "expandCollapse": {
+        "expanded": true,
+        "collapsed": true
+      },
+      "sourceJump": {
+        "sourceTab": "Neural Machine Translation by…",
+        "focusHighlights": 2,
+        "backEnabled": true
+      },
+      "backPlace": {
+        "activeTab": "Attention Is All You Need",
+        "scrollBefore": 520,
+        "scrollAfter": 511,
+        "focusNode": "gap-0"
+      },
+      "completion": {
+        "notice": "+10 pts · Attention",
+        "points": 10
+      },
+      "subtree": {
+        "crumbs": [
+          "Self-attention",
+          "Attention"
+        ],
+        "target": "Attention",
+        "nodes": 7
+      },
+      "backFromSubtree": {
+        "target": "Self-attention",
+        "focusNode": "gap-0"
+      }
     },
     "reflection": {
       "rows": 2,
       "stored": {
         "reflections": 2,
-        "paths": 1,
+        "paths": 0,
         "facts": 0
       }
     },
     "aiReflection": {
       "rows": 3,
-      "preview": "Your learning is off to a strong start — the concept-map bridge clearly worked for attention, and you're giving useful feedback (100% helpful, no confusion flag"
+      "preview": "You're off to a strong start: your single question got a \"helped\" rating, and your reflection shows you can connect a concept map to the underlying idea rather "
+    },
+    "aiPath": {
+      "treeId": "path-mxp6br5p",
+      "sourceCounts": 2,
+      "nodes": 7,
+      "target": "Self-attention"
+    },
+    "paperQuiz": {
+      "question": "According to the paper's thesis, what is the core architectural claim of the Transformer?",
+      "difficulty": "EASY",
+      "explanationShown": 1,
+      "pointsAfter": 30
     }
   },
   "consoleErrors": [],

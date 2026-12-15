@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import * as pdfjsLib from "pdfjs-dist";
 import pdfWorker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { Util, type PageViewport, type PDFDocumentProxy, type RenderTask } from "pdfjs-dist";
@@ -278,7 +278,7 @@ function PdfPage({
                 key={`${a.id}-${i}`}
                 type="button"
                 data-ann={a.id}
-                className={`hl hl-${a.kind}${active ? " is-active" : ""}${selectedConceptId && !related ? " is-dim" : ""}`}
+                className={`hl hl-${a.kind}${active ? " is-active" : ""}${selectedConceptId && !related ? " is-dim" : ""}${a.id === "__focus-link" ? " is-focus" : ""}`}
                 style={{ left: rect.x, top: rect.y, width: rect.w, height: rect.h }}
                 aria-label={`${KIND_META[a.kind].label}: ${a.title}`}
                 onMouseEnter={(event) => showHover(event, a)}
@@ -287,7 +287,7 @@ function PdfPage({
                 onBlur={() => setHover(null)}
                 onClick={() => {
                   setHover(null);
-                  onSelectAnnotation(a.id);
+                  if (a.id !== "__focus-link") onSelectAnnotation(a.id);
                 }}
               />
             );
@@ -349,6 +349,10 @@ export interface PdfReaderProps {
   activeAnnotationId: string | null;
   scrollTarget: { id: string; nonce: number } | null;
   initialPage?: number;
+  restoreScrollTop?: number;
+  focusQuote?: string;
+  focusPage?: number;
+  focusLabel?: string;
   onSelectAnnotation: (id: string) => void;
   onVisiblePage: (page: number) => void;
   onNumPages?: (pages: number) => void;
@@ -380,6 +384,10 @@ export function PdfReader({
   activeAnnotationId,
   scrollTarget,
   initialPage = 1,
+  restoreScrollTop,
+  focusQuote,
+  focusPage,
+  focusLabel,
   onSelectAnnotation,
   onVisiblePage,
   onNumPages,
@@ -394,6 +402,26 @@ export function PdfReader({
   const [error, setError] = useState("");
   const [loadNonce, setLoadNonce] = useState(0);
   const [menu, setMenu] = useState<{ x: number; y: number; meta: CurrentTextMeta } | null>(null);
+
+  const displayAnnotations = useMemo(() => {
+    if (!focusQuote) return annotations;
+    const pageNum = focusPage ?? initialPage;
+    const synthetic: Annotation = {
+      id: "__focus-link",
+      page: pageNum,
+      anchor: focusQuote,
+      kind: "context",
+      importance: 3,
+      title: focusLabel ? `Linked snippet: ${focusLabel}` : "Linked source snippet",
+      note: focusLabel
+        ? `Deep link from the prerequisite tree for ${focusLabel}.`
+        : "Deep-linked snippet from the prerequisite tree.",
+      why: "This is the exact passage that fills the prerequisite gap.",
+      concepts: [],
+      confidence: "from-paper",
+    };
+    return [...annotations, synthetic];
+  }, [annotations, focusQuote, focusPage, focusLabel, initialPage]);
 
   useEffect(() => {
     let cancelled = false;
@@ -422,13 +450,46 @@ export function PdfReader({
   }, [pdfUrl, loadNonce]);
 
   useEffect(() => {
-    if (!pdf || !numPages || scrolledInitial.current || initialPage <= 1) return;
+    if (!pdf || !numPages || scrolledInitial.current) return;
+    if (restoreScrollTop && restoreScrollTop > 0) {
+      scrolledInitial.current = true;
+      let stopped = false;
+      const interval = window.setInterval(() => {
+        const root = scrollRef.current;
+        if (!root || stopped) return;
+        if (root.querySelectorAll(".page-placeholder").length === 0) {
+          root.scrollTop = restoreScrollTop;
+          stopped = true;
+          window.clearInterval(interval);
+        }
+      }, 100);
+      const fallback = window.setTimeout(() => {
+        if (!stopped && scrollRef.current) scrollRef.current.scrollTop = restoreScrollTop;
+        stopped = true;
+        window.clearInterval(interval);
+      }, 2400);
+      return () => {
+        stopped = true;
+        window.clearInterval(interval);
+        window.clearTimeout(fallback);
+      };
+    }
+    if (initialPage <= 1) return;
     scrolledInitial.current = true;
     const handle = window.setTimeout(() => {
       scrollRef.current?.querySelector(`#page-${initialPage}`)?.scrollIntoView({ block: "start" });
     }, 180);
     return () => window.clearTimeout(handle);
-  }, [pdf, numPages, initialPage]);
+  }, [pdf, numPages, initialPage, restoreScrollTop]);
+
+  useEffect(() => {
+    if (!pdf || !numPages || !focusQuote) return;
+    const handle = window.setTimeout(() => {
+      const el = scrollRef.current?.querySelector('[data-ann="__focus-link"]');
+      el?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }, 850);
+    return () => window.clearTimeout(handle);
+  }, [pdf, numPages, focusQuote, focusPage]);
 
   useEffect(() => {
     if (!scrollTarget) return;
@@ -551,7 +612,7 @@ export function PdfReader({
                 pdf={pdf}
                 digest={digest}
                 pageNumber={i + 1}
-                annotations={annotations}
+                annotations={displayAnnotations}
                 concepts={digest.concepts}
                 selectedConceptId={selectedConceptId}
                 activeAnnotationId={activeAnnotationId}

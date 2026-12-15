@@ -17,8 +17,8 @@
       "head": "Attention Is All You Need"
     },
     "desktopCoach": {
-      "answerChars": 1055,
-      "preview": "The highlighted text is just the paper's title: **\"Attention Is All You Need.\"** It's a deliberate pun on the Beatles song \"All You Need Is Love.\"\n\nIn plain lan"
+      "answerChars": 883,
+      "preview": "The highlighted text is just the paper's title, **\"Attention Is All You Need.\"** It's a pun: the authors argue that *attention* — a mechanism that lets a model "
     },
     "desktopFeedback": {
       "feedbackEvents": 1,
@@ -26,7 +26,15 @@
     },
     "journey": {
       "stats": 4,
-      "pathView": 1
+      "treePanel": 1,
+      "nodes": 10,
+      "edges": 9,
+      "target": "Self-attention"
+    },
+    "desktopSource": {
+      "sourceTab": "Neural Machine Translation by…",
+      "activeTabAfterBack": "Attention Is All You Need",
+      "focusNode": "gap-0"
     }
   },
   "consoleErrors": [],

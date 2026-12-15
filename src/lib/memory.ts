@@ -67,6 +67,27 @@ export interface MemoryFact {
   source?: string;
 }
 
+export interface CompletedNodeReward {
+  at: number;
+  treeId: string;
+  nodeId: string;
+  label: string;
+  points: number;
+}
+
+export interface QuizAttemptReward {
+  at: number;
+  difficulty: string;
+  correct: boolean;
+  points: number;
+}
+
+export interface RewardState {
+  points: number;
+  completed: Record<string, CompletedNodeReward>;
+  quiz: Record<string, QuizAttemptReward>;
+}
+
 export interface LongTermMemory {
   version: 1;
   facts: MemoryFact[];
@@ -74,6 +95,7 @@ export interface LongTermMemory {
   events: MemoryEvent[];
   conceptSignals: Record<string, MemoryConceptSignal>;
   paths: LearningPath[];
+  rewards: RewardState;
   preferences: {
     style?: string;
     pace?: string;
@@ -99,6 +121,10 @@ function uid(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
+export function emptyRewards(): RewardState {
+  return { points: 0, completed: {}, quiz: {} };
+}
+
 export function emptyLongTerm(): LongTermMemory {
   return {
     version: 1,
@@ -107,6 +133,7 @@ export function emptyLongTerm(): LongTermMemory {
     events: [],
     conceptSignals: {},
     paths: [],
+    rewards: emptyRewards(),
     preferences: {},
     updatedAt: Date.now(),
   };
@@ -117,6 +144,7 @@ export function loadLongTerm(): LongTermMemory {
     const raw = localStorage.getItem(LONG_KEY);
     if (!raw) return emptyLongTerm();
     const parsed = JSON.parse(raw) as Partial<LongTermMemory>;
+    const rewards = parsed.rewards as Partial<RewardState> | undefined;
     return {
       version: 1,
       facts: Array.isArray(parsed.facts) ? parsed.facts : [],
@@ -124,6 +152,11 @@ export function loadLongTerm(): LongTermMemory {
       events: Array.isArray(parsed.events) ? parsed.events.slice(-500) : [],
       conceptSignals: parsed.conceptSignals ?? {},
       paths: Array.isArray(parsed.paths) ? parsed.paths.slice(-12) : [],
+      rewards: {
+        points: typeof rewards?.points === "number" ? rewards.points : 0,
+        completed: rewards?.completed && typeof rewards.completed === "object" ? rewards.completed : {},
+        quiz: rewards?.quiz && typeof rewards.quiz === "object" ? rewards.quiz : {},
+      },
       preferences: parsed.preferences ?? {},
       updatedAt: parsed.updatedAt ?? Date.now(),
     };
@@ -283,6 +316,61 @@ export function appendPath(memory: LongTermMemory, path: LearningPath): LongTerm
     ...memory,
     paths: [...memory.paths.filter((p) => !(p.docId === path.docId && p.target === path.target)), path].slice(-12),
     updatedAt: path.createdAt,
+  };
+}
+
+export function awardCompletedNode(
+  memory: LongTermMemory,
+  input: { treeId: string; nodeId: string; label: string; points: number },
+): { memory: LongTermMemory; awarded: boolean } {
+  const key = `${input.treeId}:${input.nodeId}`;
+  if (memory.rewards.completed[key]) return { memory, awarded: false };
+  const entry: CompletedNodeReward = {
+    at: Date.now(),
+    treeId: input.treeId,
+    nodeId: input.nodeId,
+    label: input.label,
+    points: input.points,
+  };
+  return {
+    awarded: true,
+    memory: {
+      ...memory,
+      rewards: {
+        ...memory.rewards,
+        points: memory.rewards.points + input.points,
+        completed: { ...memory.rewards.completed, [key]: entry },
+      },
+      updatedAt: Date.now(),
+    },
+  };
+}
+
+export function recordQuizAttempt(
+  memory: LongTermMemory,
+  input: { key: string; difficulty: string; correct: boolean; points: number },
+): { memory: LongTermMemory; awarded: boolean } {
+  const prev = memory.rewards.quiz[input.key];
+  const alreadyCorrect = Boolean(prev?.correct);
+  const awarded = input.correct && !alreadyCorrect;
+  const points = awarded ? input.points : 0;
+  const entry: QuizAttemptReward = {
+    at: Date.now(),
+    difficulty: input.difficulty,
+    correct: input.correct,
+    points,
+  };
+  return {
+    awarded,
+    memory: {
+      ...memory,
+      rewards: {
+        ...memory.rewards,
+        points: memory.rewards.points + points,
+        quiz: { ...memory.rewards.quiz, [input.key]: entry },
+      },
+      updatedAt: Date.now(),
+    },
   };
 }
 

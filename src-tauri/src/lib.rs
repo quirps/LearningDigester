@@ -1,6 +1,8 @@
+use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::PathBuf;
+use tauri::Manager;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -23,6 +25,83 @@ struct CompletionRequest {
 struct ProviderKeyStatus {
     deepseek: bool,
     openrouter: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct SourceRequest {
+    url: String,
+    filename: String,
+}
+
+#[derive(Debug, Serialize)]
+struct SourceDownload {
+    path: String,
+    base64: String,
+    bytes: usize,
+}
+
+fn sanitize_filename(raw: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let trimmed = cleaned.trim_matches('.').trim_matches('_');
+    let base = if trimmed.is_empty() { "source" } else { trimmed };
+    if base.to_ascii_lowercase().ends_with(".pdf") {
+        base.to_string()
+    } else {
+        format!("{base}.pdf")
+    }
+}
+
+#[tauri::command]
+async fn download_source(app: tauri::AppHandle, request: SourceRequest) -> Result<SourceDownload, String> {
+    let url = request.url.trim();
+    if !url.starts_with("http://") && !url.starts_with("https://") {
+        return Err("Only http(s) source URLs can be downloaded.".to_string());
+    }
+    let filename = sanitize_filename(&request.filename);
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(120))
+        .build()
+        .map_err(|e| format!("Could not build HTTP client: {e}"))?;
+    let response = client
+        .get(url)
+        .header("User-Agent", "LearningDigester/0.1.1")
+        .send()
+        .await
+        .map_err(|e| format!("Source download failed: {e}"))?;
+    let status = response.status();
+    if !status.is_success() {
+        return Err(format!("Source server returned {}", status.as_u16()));
+    }
+    let bytes = response
+        .bytes()
+        .await
+        .map_err(|e| format!("Could not read source PDF: {e}"))?;
+    if bytes.is_empty() {
+        return Err("Source download was empty.".to_string());
+    }
+    let data_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("Could not resolve app data dir: {e}"))?;
+    let sources_dir = data_dir.join("sources");
+    std::fs::create_dir_all(&sources_dir).map_err(|e| format!("Could not create sources dir: {e}"))?;
+    let target = sources_dir.join(&filename);
+    std::fs::write(&target, &bytes).map_err(|e| format!("Could not save source PDF: {e}"))?;
+    let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
+    Ok(SourceDownload {
+        path: target.to_string_lossy().to_string(),
+        base64: encoded,
+        bytes: bytes.len(),
+    })
 }
 
 fn env_var_for(provider: &str) -> &'static str {
@@ -191,7 +270,7 @@ async fn chat_completion(request: CompletionRequest) -> Result<String, String> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![chat_completion, provider_key_status])
+        .invoke_handler(tauri::generate_handler![chat_completion, provider_key_status, download_source])
         .setup(|app| {
             if cfg!(debug_assertions) {
                 app.handle().plugin(

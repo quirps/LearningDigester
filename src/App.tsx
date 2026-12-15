@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Compass, FileJson, Filter, FolderOpen, Route, Settings, Sparkles, Tag, X } from "lucide-react";
+import { ArrowLeft, Compass, FileJson, Filter, FolderOpen, Route, Settings, Sparkles, Tag, X } from "lucide-react";
 import type { Digest, LearningPath, QuizQuestion, SideTab } from "./types";
 import { PdfReader } from "./components/PdfReader";
 import { SidePanel } from "./components/SidePanel";
@@ -36,6 +36,7 @@ import {
   appendReflection,
   appendSessionEvent,
   appendTurn,
+  awardCompletedNode,
   buildMemoryPrompt,
   loadLongTerm,
   loadShortTerm,
@@ -43,6 +44,7 @@ import {
   makeFact,
   makeReflection,
   outcomeToReflection,
+  recordQuizAttempt,
   saveLongTerm,
   saveShortTerm,
   setSessionPage,
@@ -53,9 +55,45 @@ import {
   type ReflectionEntry,
   type ShortTermMemory,
 } from "./lib/memory";
+import {
+  ensureSourcePdf,
+  getSourceById,
+  MAIN_SOURCE_ID,
+  makeSourceDigest,
+  type SourceLink,
+} from "./lib/sources";
 
 const DEFAULT_DIGEST_URL = "/digests/attention-is-all-you-need.json";
 const DEFAULT_PDF_URL = "/papers/attention-is-all-you-need.pdf";
+
+type ReaderView = { kind: "main" } | { kind: "source"; source: SourceLink };
+
+interface SourceTabState {
+  source: SourceLink;
+  digest?: Digest;
+  pdfUrl?: string;
+  loading: boolean;
+  error?: string;
+}
+
+interface ReaderJump {
+  page?: number;
+  quote?: string;
+  label?: string;
+}
+
+interface PlaceSnapshot {
+  view: ReaderView;
+  page: number;
+  scrollTop: number;
+  activeAnnotationId: string | null;
+  selectedConceptId: string | null;
+  activeMeta: CurrentTextMeta | null;
+}
+
+function readerViewKey(view: ReaderView): string {
+  return view.kind === "main" ? "main" : `source:${view.source.id}`;
+}
 
 const AI_ACTIONS = new Set<CoachAction>([
   "ask",
@@ -108,6 +146,16 @@ export default function App() {
   const [session, setSession] = useState<ShortTermMemory | null>(null);
   const [activeMeta, setActiveMeta] = useState<CurrentTextMeta | null>(null);
   const [coachRequest, setCoachRequest] = useState<CoachRequest | null>(null);
+  const [readerView, setReaderView] = useState<ReaderView>({ kind: "main" });
+  const [sourceTabs, setSourceTabs] = useState<Record<string, SourceTabState>>({});
+  const [openSourceIds, setOpenSourceIds] = useState<string[]>([]);
+  const [readerHistory, setReaderHistory] = useState<PlaceSnapshot[]>([]);
+  const [readerNonce, setReaderNonce] = useState(0);
+  const [scrollRestore, setScrollRestore] = useState<number | undefined>(undefined);
+  const [focusJump, setFocusJump] = useState<ReaderJump | null>(null);
+  const tabPlacesRef = useRef<Record<string, PlaceSnapshot>>({});
+  const sourcePromisesRef = useRef<Map<string, Promise<void>>>(new Map());
+  const sourceUrlsRef = useRef<Record<string, string>>({});
   const objectUrlRef = useRef<string | null>(null);
   const digestInputRef = useRef<HTMLInputElement>(null);
   const pdfInputRef = useRef<HTMLInputElement>(null);
@@ -154,6 +202,16 @@ export default function App() {
     setSelectedConceptId(null);
     setScrollTarget(null);
     setTab("brief");
+    setReaderView({ kind: "main" });
+    setOpenSourceIds([]);
+    setReaderHistory([]);
+    tabPlacesRef.current = {};
+    setReaderNonce((n) => n + 1);
+    setScrollRestore(undefined);
+    setFocusJump(null);
+    for (const url of Object.values(sourceUrlsRef.current)) URL.revokeObjectURL(url);
+    sourceUrlsRef.current = {};
+    setSourceTabs({});
     const saved = loadProgress(next.id);
     setProgress(saved);
     setProgressReady(true);
@@ -200,9 +258,9 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!digest || !progressReady) return;
+    if (!digest || !progressReady || readerView.kind !== "main") return;
     saveProgress(digest.id, { ...progress, lastPage: page, activeTab: tab });
-  }, [digest, progress, page, tab, progressReady]);
+  }, [digest, progress, page, tab, progressReady, readerView.kind]);
 
   useEffect(() => {
     if (!notice) return;
@@ -213,6 +271,7 @@ export default function App() {
   useEffect(() => {
     return () => {
       if (objectUrlRef.current) URL.revokeObjectURL(objectUrlRef.current);
+      for (const url of Object.values(sourceUrlsRef.current)) URL.revokeObjectURL(url);
     };
   }, []);
 
@@ -226,21 +285,32 @@ export default function App() {
 
   useEffect(() => {
     if (!digest) return;
-    setActiveMeta((prev) => {
-      if (prev && prev.documentId === digest.id && prev.page === page) return prev;
-      return defaultMeta(digest, page);
-    });
     const sess = sessionRef.current;
     if (sess) commitSession(setSessionPage(sess, page));
-    if (prevPageRef.current !== null && prevPageRef.current !== page) {
-      trackEvent({ type: "page", page });
+    if (readerView.kind === "main") {
+      setActiveMeta((prev) => {
+        if (prev && prev.documentId === digest.id && prev.page === page) return prev;
+        return defaultMeta(digest, page);
+      });
+      if (prevPageRef.current !== null && prevPageRef.current !== page) {
+        trackEvent({ type: "page", page });
+      }
+    } else {
+      const sourceId = `source:${readerView.source.id}`;
+      setActiveMeta((prev) => {
+        if (prev && prev.documentId === sourceId && prev.page === page) return prev;
+        return defaultMeta(makeSourceDigest(readerView.source), page);
+      });
+      if (prevPageRef.current !== null && prevPageRef.current !== page) {
+        trackEvent({ type: "page", page, detail: sourceId });
+      }
     }
     prevPageRef.current = page;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [page, digest]);
+  }, [page, digest, readerView]);
 
   useEffect(() => {
-    if (!digest || !activeAnnotationId) return;
+    if (!digest || !activeAnnotationId || readerView.kind !== "main") return;
     const annotation = digest.annotations.find((a) => a.id === activeAnnotationId);
     if (!annotation) return;
     setActiveMeta((prev) => ({
@@ -254,7 +324,7 @@ export default function App() {
       selection: annotation.anchor,
       source: "page",
     }));
-  }, [activeAnnotationId, digest]);
+  }, [activeAnnotationId, digest, readerView]);
 
   useEffect(() => {
     if (!activeMeta) return;
@@ -483,6 +553,196 @@ export default function App() {
     });
   }
 
+  function loadSourceTab(source: SourceLink, force = false): Promise<void> {
+    const id = source.id;
+    if (source.kind === "main" || id === MAIN_SOURCE_ID) return Promise.resolve();
+    if (!force) {
+      const existing = sourcePromisesRef.current.get(id);
+      if (existing) return existing;
+    }
+    setSourceTabs((prev) => ({
+      ...prev,
+      [id]: { ...(prev[id] ?? { source, loading: false }), source, loading: true, error: undefined },
+    }));
+    const promise = (async () => {
+      try {
+        const { blob } = await ensureSourcePdf(source);
+        if (sourceUrlsRef.current[id]) URL.revokeObjectURL(sourceUrlsRef.current[id]);
+        const url = URL.createObjectURL(blob);
+        sourceUrlsRef.current[id] = url;
+        const digestForSource = makeSourceDigest(source);
+        setSourceTabs((prev) => ({
+          ...prev,
+          [id]: { source, loading: false, pdfUrl: url, digest: digestForSource },
+        }));
+      } catch (err) {
+        setSourceTabs((prev) => ({
+          ...prev,
+          [id]: { source, loading: false, error: err instanceof Error ? err.message : String(err) },
+        }));
+      } finally {
+        sourcePromisesRef.current.delete(id);
+      }
+    })();
+    sourcePromisesRef.current.set(id, promise);
+    return promise;
+  }
+
+  function capturePlace(): PlaceSnapshot {
+    const scrollEl = document.querySelector<HTMLElement>(".reader-scroll");
+    return {
+      view: readerView,
+      page,
+      scrollTop: scrollEl?.scrollTop ?? 0,
+      activeAnnotationId,
+      selectedConceptId,
+      activeMeta,
+    };
+  }
+
+  function applyPlace(place: PlaceSnapshot, options?: { focus?: ReaderJump | null }) {
+    if (place.view.kind === "source") void loadSourceTab(place.view.source);
+    setReaderView(place.view);
+    setPage(place.page);
+    setInitialPage(place.page);
+    setActiveAnnotationId(place.activeAnnotationId);
+    setSelectedConceptId(place.selectedConceptId);
+    setScrollRestore(place.scrollTop > 0 ? place.scrollTop : undefined);
+    setFocusJump(options?.focus ?? null);
+    setReaderNonce((n) => n + 1);
+    if (place.activeMeta) setActiveMeta(place.activeMeta);
+    else if (digest) {
+      setActiveMeta(
+        place.view.kind === "main"
+          ? defaultMeta(digest, place.page)
+          : defaultMeta(makeSourceDigest(place.view.source), place.page),
+      );
+    }
+  }
+
+  function handleOpenSource(source: SourceLink, jump?: ReaderJump) {
+    const current = capturePlace();
+    tabPlacesRef.current[readerViewKey(readerView)] = current;
+    setReaderHistory((prev) => [...prev.slice(-29), current]);
+    const targetPage = jump?.page ?? 1;
+    if (source.kind === "main" || source.id === MAIN_SOURCE_ID) {
+      setReaderView({ kind: "main" });
+      setPage(targetPage);
+      setInitialPage(targetPage);
+      setActiveAnnotationId(null);
+      setActiveMeta(digest ? defaultMeta(digest, targetPage) : null);
+      setScrollRestore(undefined);
+      setFocusJump(jump ? { ...jump } : null);
+      setReaderNonce((n) => n + 1);
+      return;
+    }
+    setOpenSourceIds((prev) => (prev.includes(source.id) ? prev : [...prev, source.id]));
+    void loadSourceTab(source);
+    setReaderView({ kind: "source", source });
+    setPage(targetPage);
+    setInitialPage(targetPage);
+    setActiveAnnotationId(null);
+    setActiveMeta(defaultMeta(makeSourceDigest(source), targetPage));
+    setScrollRestore(undefined);
+    setFocusJump(jump ? { ...jump } : null);
+    setReaderNonce((n) => n + 1);
+  }
+
+  function switchReaderView(view: ReaderView) {
+    if (readerViewKey(view) === readerViewKey(readerView)) return;
+    const current = capturePlace();
+    tabPlacesRef.current[readerViewKey(readerView)] = current;
+    setReaderHistory((prev) => [...prev.slice(-29), current]);
+    if (view.kind === "source") {
+      setOpenSourceIds((prev) => (prev.includes(view.source.id) ? prev : [...prev, view.source.id]));
+      void loadSourceTab(view.source);
+    }
+    const saved = tabPlacesRef.current[readerViewKey(view)];
+    if (saved) {
+      applyPlace(saved);
+      return;
+    }
+    setReaderView(view);
+    setPage(1);
+    setInitialPage(1);
+    setActiveAnnotationId(null);
+    setScrollRestore(undefined);
+    setFocusJump(null);
+    setReaderNonce((n) => n + 1);
+    setActiveMeta(
+      digest
+        ? view.kind === "main"
+          ? defaultMeta(digest, 1)
+          : defaultMeta(makeSourceDigest(view.source), 1)
+        : null,
+    );
+  }
+
+  function handleGoBack() {
+    if (!readerHistory.length) return;
+    const prev = readerHistory[readerHistory.length - 1];
+    setReaderHistory((history) => history.slice(0, -1));
+    applyPlace(prev);
+  }
+
+  function handleCloseSourceTab(id: string) {
+    setOpenSourceIds((prev) => prev.filter((item) => item !== id));
+    setSourceTabs((prev) => {
+      const next = { ...prev };
+      delete next[id];
+      return next;
+    });
+    if (sourceUrlsRef.current[id]) {
+      URL.revokeObjectURL(sourceUrlsRef.current[id]);
+      delete sourceUrlsRef.current[id];
+    }
+    delete tabPlacesRef.current[`source:${id}`];
+    if (readerView.kind === "source" && readerView.source.id === id) {
+      const mainPlace = tabPlacesRef.current["main"];
+      applyPlace(
+        mainPlace ?? {
+          view: { kind: "main" },
+          page: 1,
+          scrollTop: 0,
+          activeAnnotationId: null,
+          selectedConceptId: null,
+          activeMeta: digest ? defaultMeta(digest, 1) : null,
+        },
+      );
+    }
+  }
+
+  function handleCompleteNode(info: { treeId: string; nodeId: string; label: string; points: number }) {
+    const result = awardCompletedNode(memoryRef.current, info);
+    if (!result.awarded) return;
+    commitMemory(result.memory);
+    trackEvent({
+      type: "note",
+      page,
+      text: `Completed ${info.label}`,
+      detail: `reward:+${info.points}`,
+    });
+    setNotice(`+${info.points} pts · ${info.label}`);
+  }
+
+  function handleQuizResult(info: { key: string; difficulty: string; correct: boolean; points: number }) {
+    const result = recordQuizAttempt(memoryRef.current, {
+      key: info.key,
+      difficulty: info.difficulty,
+      correct: info.correct,
+      points: info.points,
+    });
+    commitMemory(result.memory);
+    trackEvent({
+      type: "answer",
+      page,
+      outcome: info.correct ? "helped" : "confused",
+      detail: `paper-quiz:${info.difficulty}`,
+      text: info.key,
+    });
+    if (result.awarded) setNotice(`+${info.points} pts · ${info.difficulty} question correct`);
+  }
+
   async function handleDigestFile(file: File) {
     try {
       const data: unknown = JSON.parse(await file.text());
@@ -540,7 +800,13 @@ export default function App() {
     );
   }
 
-  const marksOnPage = digest.annotations.filter((a) => a.page === page).length;
+  const currentSourceTab = readerView.kind === "source" ? sourceTabs[readerView.source.id] : null;
+  const currentReaderDigest =
+    readerView.kind === "main" ? digest : currentSourceTab?.digest ?? makeSourceDigest(readerView.source);
+  const currentPdfUrl = readerView.kind === "main" ? pdfUrl : currentSourceTab?.pdfUrl ?? "";
+  const sourceLoading = readerView.kind === "source" && !currentSourceTab?.pdfUrl && !currentSourceTab?.error;
+  const sourceError = readerView.kind === "source" ? currentSourceTab?.error : undefined;
+  const marksOnPage = currentReaderDigest.annotations.filter((a) => a.page === page).length;
   const keyMissing = !canCallModel(llmSettings, serverStatus);
 
   return (
@@ -554,10 +820,11 @@ export default function App() {
           </div>
         </div>
 
-        <div className="doc-meta" title={`${digest.title} — ${digest.authors}`}>
-          <div className="doc-title">{digest.title}</div>
+        <div className="doc-meta" title={`${currentReaderDigest.title} — ${currentReaderDigest.authors}`}>
+          <div className="doc-title">{currentReaderDigest.title}</div>
           <div className="doc-sub">
-            {digest.authors.split("(")[0].trim()} · {digest.venue} · {digest.readingTimeMin} min read
+            {currentReaderDigest.authors.split("(")[0].trim()} · {currentReaderDigest.venue}
+            {readerView.kind === "source" ? " · linked source" : ` · ${currentReaderDigest.readingTimeMin} min read`}
           </div>
         </div>
 
@@ -632,6 +899,50 @@ export default function App() {
             </div>
           </div>
 
+          <div className="reader-tabs" role="tablist" aria-label="Open documents">
+            <button
+              type="button"
+              className="reader-back"
+              aria-label="Back to previous reading place"
+              title="Back to previous reading place"
+              disabled={!readerHistory.length}
+              onClick={handleGoBack}
+            >
+              <ArrowLeft size={14} />
+            </button>
+            <div className={`reader-tab${readerView.kind === "main" ? " is-on" : ""}`}>
+              <button type="button" onClick={() => switchReaderView({ kind: "main" })} title={digest.title}>
+                {shortenText(digest.title, 32)}
+              </button>
+            </div>
+            {openSourceIds.map((id) => {
+              const tabSource = sourceTabs[id]?.source ?? getSourceById(id);
+              if (!tabSource) return null;
+              const isOn = readerView.kind === "source" && readerView.source.id === id;
+              const status = sourceTabs[id]?.loading ? " · loading" : sourceTabs[id]?.error ? " · error" : "";
+              return (
+                <div key={id} className={`reader-tab${isOn ? " is-on" : ""}`}>
+                  <button
+                    type="button"
+                    onClick={() => switchReaderView({ kind: "source", source: tabSource })}
+                    title={tabSource.title}
+                  >
+                    {shortenText(tabSource.title, 30)}
+                    <span className="reader-tab-status">{status}</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="reader-tab-close"
+                    aria-label={`Close ${tabSource.title}`}
+                    onClick={() => handleCloseSourceTab(id)}
+                  >
+                    <X size={11} />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+
           <div className="current-meta-bar" aria-live="polite">
             <span className="current-meta-icon"><Tag size={13} /> META</span>
             <code className="current-meta-text" title={metaTagText(activeMeta)}>
@@ -658,21 +969,42 @@ export default function App() {
             </div>
           </div>
 
-          <PdfReader
-            key={pdfUrl}
-            digest={digest}
-            pdfUrl={pdfUrl}
-            annotations={digest.annotations}
-            selectedConceptId={selectedConceptId}
-            activeAnnotationId={activeAnnotationId}
-            scrollTarget={scrollTarget}
-            initialPage={initialPage}
-            onSelectAnnotation={(id) => handleSelectAnnotation(id)}
-            onVisiblePage={setPage}
-            onNumPages={setNumPages}
-            onMetaChange={setActiveMeta}
-            onContextAction={handleContextAction}
-          />
+          {sourceLoading && (
+            <div className="reader-loading">
+              <div className="spinner" aria-hidden="true" />
+              Downloading local copy of {readerView.kind === "source" ? readerView.source.title : "source"}…
+            </div>
+          )}
+          {sourceError && readerView.kind === "source" && (
+            <div className="reader-error">
+              <strong>Could not open source: {readerView.source.title}</strong>
+              <span>{sourceError}</span>
+              <button type="button" className="btn btn-ghost" onClick={() => void loadSourceTab(readerView.source, true)}>
+                Retry download
+              </button>
+            </div>
+          )}
+          {(readerView.kind === "main" || Boolean(currentPdfUrl)) && (
+            <PdfReader
+              key={`${readerViewKey(readerView)}-${readerNonce}`}
+              digest={currentReaderDigest}
+              pdfUrl={currentPdfUrl}
+              annotations={readerView.kind === "main" ? digest.annotations : []}
+              selectedConceptId={readerView.kind === "main" ? selectedConceptId : null}
+              activeAnnotationId={readerView.kind === "main" ? activeAnnotationId : null}
+              scrollTarget={readerView.kind === "main" ? scrollTarget : null}
+              initialPage={initialPage}
+              restoreScrollTop={scrollRestore}
+              focusQuote={focusJump?.quote}
+              focusPage={focusJump?.page ?? initialPage}
+              focusLabel={focusJump?.label}
+              onSelectAnnotation={(id) => handleSelectAnnotation(id)}
+              onVisiblePage={setPage}
+              onNumPages={setNumPages}
+              onMetaChange={setActiveMeta}
+              onContextAction={handleContextAction}
+            />
+          )}
         </main>
 
         <SidePanel
@@ -702,6 +1034,9 @@ export default function App() {
           onSaveFact={handleSaveFact}
           onSetPreferences={handleSetPreferences}
           onOpenCoach={(question) => handleOpenCoach("ask", activeMeta, question, true)}
+          onOpenSource={handleOpenSource}
+          onCompleteNode={handleCompleteNode}
+          onQuizResult={handleQuizResult}
         />
       </div>
 

@@ -98,6 +98,10 @@ export interface LearningPathGap {
   bridge: string;
   firstStep: string;
   checkQuestion: string;
+  sourceId?: string;
+  sourceUrl?: string;
+  sourcePage?: number;
+  sourceQuote?: string;
 }
 
 export interface LearningPathStep {
@@ -107,6 +111,19 @@ export interface LearningPathStep {
   proof: string;
   concept?: string;
   assistance: string;
+  sourceId?: string;
+  sourceUrl?: string;
+  sourcePage?: number;
+  sourceQuote?: string;
+}
+
+export interface PaperQuizQuestion {
+  id: string;
+  difficulty: "easy" | "medium" | "hard";
+  question: string;
+  options: string[];
+  answer: number;
+  explanation: string;
 }
 
 export interface LearningPath {

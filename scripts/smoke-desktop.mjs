@@ -20,6 +20,9 @@ try {
   page.on("pageerror", (err) => report.pageErrors.push(String(err)));
 
   await page.waitForSelector(".text-layer span", { timeout: 30_000 });
+  await page.evaluate(() => localStorage.clear());
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.waitForSelector(".text-layer span", { timeout: 30_000 });
   await page.waitForFunction(() => document.querySelectorAll(".page-placeholder").length === 0, { timeout: 45_000 });
 
   report.steps.runtime = await page.evaluate(async () => ({
@@ -92,12 +95,48 @@ try {
     await page.screenshot({ path: "docs/screenshots/12-desktop-coach.png" });
   }
 
+  await page.locator(".side-tab", { hasText: "Map" }).click();
+  await page.waitForSelector(".cm-node", { timeout: 5000 });
+  await page.locator(".cm-node", { hasText: "Self-attention" }).first().click();
   await page.locator(".side-tab", { hasText: "Journey" }).click();
-  await page.waitForSelector(".journey-pane", { timeout: 5000 });
+  await page.waitForSelector(".tree-panel", { timeout: 10000 });
+  await page.waitForTimeout(500);
   report.steps.journey = {
     stats: await page.locator(".journey-stats .stat-card").count(),
-    pathView: await page.locator(".journey-pane .path-view").count(),
+    treePanel: await page.locator(".tree-panel").count(),
+    nodes: await page.locator(".tree-node").count(),
+    edges: await page.locator(".tree-edge").count(),
+    target: await page.locator(".tree-head h4").innerText(),
   };
+
+  // Desktop source deep link through Rust download_source + return to place.
+  await page.waitForFunction(
+    () => [...document.querySelectorAll(".tree-node-meta")].some((n) => (n.textContent || "").includes("saved offline")),
+    null,
+    { timeout: 90_000 },
+  );
+  const externalNode = page.locator(".tree-node", { hasText: "saved offline" }).first();
+  await externalNode.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(200);
+  await externalNode.click();
+  await page.waitForFunction(
+    () => {
+      const tab = document.querySelector(".reader-tab.is-on")?.textContent || "";
+      return tab.length > 0 && !tab.includes("Attention Is All You Need") && !document.querySelector(".reader-loading");
+    },
+    null,
+    { timeout: 90_000 },
+  );
+  await page.waitForTimeout(900);
+  const sourceTab = await page.locator(".reader-tab.is-on").innerText();
+  await page.locator(".reader-back").click();
+  await page.waitForTimeout(1000);
+  report.steps.desktopSource = {
+    sourceTab,
+    activeTabAfterBack: await page.locator(".reader-tab.is-on").innerText(),
+    focusNode: await page.locator(".tree-node.is-focused").getAttribute("data-node-id"),
+  };
+  await page.screenshot({ path: "docs/screenshots/12-desktop-tree.png" });
 } catch (err) {
   report.failure = String(err?.stack || err);
 } finally {

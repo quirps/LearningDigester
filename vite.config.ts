@@ -1,6 +1,6 @@
 import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 function loadDotEnv(): Record<string, string> {
@@ -44,6 +44,64 @@ function readBody(req: import("node:http").IncomingMessage): Promise<unknown> {
 }
 
 function llmProxyPlugin(): Plugin {
+  const sourceMiddleware = async (
+    req: import("node:http").IncomingMessage,
+    res: import("node:http").ServerResponse,
+  ) => {
+    const url = req.url || "/";
+    res.setHeader("Content-Type", "application/json");
+    try {
+      if (!url.startsWith("/fetch") || req.method !== "POST") {
+        res.statusCode = 405;
+        res.end(JSON.stringify({ error: "POST /api/source/fetch is required." }));
+        return;
+      }
+      const body = (await readBody(req)) as { url?: string; filename?: string };
+      const sourceUrl = (body.url || "").trim();
+      if (!/^https?:\/\//i.test(sourceUrl)) {
+        res.statusCode = 400;
+        res.end(JSON.stringify({ error: "Only http(s) source URLs can be downloaded." }));
+        return;
+      }
+      const requestedName = (body.filename || "source.pdf").replace(/[^a-zA-Z0-9._-]+/g, "_");
+      const filename = requestedName.toLowerCase().endsWith(".pdf") ? requestedName : `${requestedName}.pdf`;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 110_000);
+      let upstream: Response;
+      try {
+        upstream = await fetch(sourceUrl, {
+          redirect: "follow",
+          signal: controller.signal,
+          headers: { "User-Agent": "LearningDigester/0.1.1" },
+        });
+      } finally {
+        clearTimeout(timer);
+      }
+      if (!upstream.ok) {
+        res.statusCode = upstream.status;
+        res.end(JSON.stringify({ error: `Source server returned ${upstream.status}.` }));
+        return;
+      }
+      const bytes = Buffer.from(await upstream.arrayBuffer());
+      if (!bytes.length) {
+        res.statusCode = 502;
+        res.end(JSON.stringify({ error: "Source download was empty." }));
+        return;
+      }
+      const sourcesDir = resolve(process.cwd(), ".ai", "sources");
+      mkdirSync(sourcesDir, { recursive: true });
+      const savedPath = resolve(sourcesDir, filename);
+      writeFileSync(savedPath, bytes);
+      res.statusCode = 200;
+      res.setHeader("Content-Type", "application/pdf");
+      res.setHeader("X-Source-Path", savedPath);
+      res.end(bytes);
+    } catch (error) {
+      res.statusCode = 502;
+      res.end(JSON.stringify({ error: error instanceof Error ? error.message : String(error) }));
+    }
+  };
+
   const middleware = async (
     req: import("node:http").IncomingMessage,
     res: import("node:http").ServerResponse,
@@ -139,9 +197,11 @@ function llmProxyPlugin(): Plugin {
     name: "learning-digester-llm-proxy",
     configureServer(server) {
       server.middlewares.use("/api/llm", middleware);
+      server.middlewares.use("/api/source", sourceMiddleware);
     },
     configurePreviewServer(server) {
       server.middlewares.use("/api/llm", middleware);
+      server.middlewares.use("/api/source", sourceMiddleware);
     },
   };
 }

@@ -35,9 +35,10 @@ Local-first reading copilot: PDF page -> digest -> hover margin notes, concept m
 
 - App state and imports: `src/App.tsx`
 - PDF rendering, selectable text layer, right-click menu, meta callbacks: `src/components/PdfReader.tsx`, `src/lib/anchors.ts`, `src/lib/context.ts`
-- Sidebar views: `src/components/SidePanel.tsx`; live coach `src/components/CoachPanel.tsx`; journey/memory/path `src/components/JourneyPanel.tsx`, `src/components/LearningPathView.tsx`
-- Model settings + Rust/HTTP bridges: `src/lib/llm.ts`, `src/components/SettingsModal.tsx`, `src-tauri/src/lib.rs`, `vite.config.ts`
-- Memory / active learning / reflections: `src/lib/memory.ts` (`ld.memory.v1`, `ld.session.v1.<docId>`)
+- Sidebar views: `src/components/SidePanel.tsx`; live coach `src/components/CoachPanel.tsx`; journey/memory/path `src/components/JourneyPanel.tsx`, `src/components/LearningPathView.tsx`, interactive tree `src/components/PrerequisiteTree.tsx`
+- Linked sources & deep links: `src/lib/sources.ts` (catalog, source PDF cache/download, source digest, `resolveConceptSource`); reader tabs/place history in `src/App.tsx`; deep-link focus highlight/scroll restore in `src/components/PdfReader.tsx`
+- Model settings + Rust/HTTP bridges: `src/lib/llm.ts`, `src/components/SettingsModal.tsx`, `src-tauri/src/lib.rs` (`chat_completion`, `provider_key_status`, `download_source`), `vite.config.ts` (`/api/llm`, `/api/source/fetch`)
+- Memory / active learning / reflections + rewards: `src/lib/memory.ts` (`ld.memory.v1`, `ld.session.v1.<docId>`, `rewards.points/completed/quiz`)
 - Local progress: `src/lib/storage.ts` (`ld.progress.<digestId>`, `ld.llm.v1`)
 - Digest pipeline: `scripts/digest.mjs`
 - Desktop shell + private toolchain: `src-tauri/` (Tauri 2; config in `src-tauri/tauri.conf.json`), `.tools/` (gitignored), `scripts/dev-env.ps1`, `scripts/build-desktop.ps1`, `scripts/run-desktop.ps1`
@@ -56,3 +57,6 @@ Local-first reading copilot: PDF page -> digest -> hover margin notes, concept m
 - `.env` is local-only and read by the Vite plugin (browser preview) and the Rust command (desktop, searching cwd and exe ancestors for `.env`).
 - The desktop smoke needs WebView2 remote debugging: launch with `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="--remote-debugging-port=9222"` (script `run-desktop.ps1 -DebugPort 9222`).
 - Background preview/desktop session daemons are launched through a watchdog that stops them at 17:00 local time; use background daemons, never foreground blocking hosts.
+- Source PDFs are downloaded locally: web preview to `.ai/sources/` (gitignored) + IndexedDB `ld-source-cache`; desktop to Tauri app data `sources/` + IndexedDB. Keep external source deep links in `SOURCE_CATALOG` or explicit `sourceUrl`; never invent URLs.
+- Interactive prerequisite tree state: node positions persist in `ld.tree.layout.v1.<treeId>`; tree drill-down is in-memory frames with breadcrumb/Back; completion/points/quiz persist in `ld.memory.v1.rewards`. Preserve `selectedConceptId` across source navigation or Journey's tree target (and layout) resets to a different local fallback path.
+- Deep-link matching normalizes dashes/quotes/whitespace; quotes should be exact contiguous PDF text (avoid hyphenated line-break words like "architec-ture").

@@ -29,7 +29,8 @@ import {
   type ShortTermMemory,
 } from "../lib/memory";
 import { conceptState, type ReadingProgress } from "../lib/storage";
-import { LearningPathView } from "./LearningPathView";
+import type { SourceLink } from "../lib/sources";
+import { PrerequisiteTree } from "./PrerequisiteTree";
 
 interface JourneyPanelProps {
   digest: Digest;
@@ -47,6 +48,9 @@ interface JourneyPanelProps {
   onSavePath: (path: LearningPath) => void;
   onSetPreferences: (prefs: { style?: string; pace?: string }) => void;
   onOpenCoach: (question: string) => void;
+  onOpenSource: (source: SourceLink, jump?: { page?: number; quote?: string; label?: string }) => void;
+  onCompleteNode: (info: { treeId: string; nodeId: string; label: string; points: number }) => void;
+  onQuizResult: (info: { key: string; difficulty: string; correct: boolean; points: number }) => void;
 }
 
 const OUTCOME_LABEL: Record<string, string> = {
@@ -71,6 +75,9 @@ export function JourneyPanel({
   onSavePath,
   onSetPreferences,
   onOpenCoach,
+  onOpenSource,
+  onCompleteNode,
+  onQuizResult,
 }: JourneyPanelProps) {
   const [reflectionText, setReflectionText] = useState("");
   const [reflectionOutcome, setReflectionOutcome] = useState<"positive" | "mixed" | "negative">("mixed");
@@ -371,16 +378,22 @@ export function JourneyPanel({
             )}
           </div>
           {pathError && <div className="ask-result ask-error">{pathError}</div>}
-          {path && (
-            <div className="journey-path-wrap">
-              <LearningPathView path={path} onAsk={(q) => onOpenCoach(q)} />
-            </div>
-          )}
-          {!path && (
-            <div className="journey-path-wrap">
-              <LearningPathView path={localFallbackPath} onAsk={(q) => onOpenCoach(q)} />
-            </div>
-          )}
+          <div className="journey-path-wrap">
+            <PrerequisiteTree
+              path={path ?? localFallbackPath}
+              digest={digest}
+              meta={meta}
+              memory={memory}
+              settings={settings}
+              serverStatus={serverStatus}
+              memoryPrompt={memoryPrompt}
+              onOpenSource={onOpenSource}
+              onCompleteNode={onCompleteNode}
+              onQuizResult={onQuizResult}
+              onSavePath={onSavePath}
+              onOpenCoach={onOpenCoach}
+            />
+          </div>
         </div>
       </section>
 

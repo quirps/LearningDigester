@@ -1,6 +1,7 @@
-import type { Annotation, Digest, LearningPath, LearningPathGap, LearningPathStep } from "../types";
+import type { Annotation, Digest, LearningPath, LearningPathGap, LearningPathStep, PaperQuizQuestion } from "../types";
 import type { CurrentTextMeta } from "./context";
 import { metaTagText } from "./context";
+import { sourceCatalogPrompt } from "./sources";
 
 export type Provider = "deepseek" | "openrouter";
 
@@ -239,7 +240,7 @@ export async function askCoach(
     memoryPrompt ? `Reader memory:\n${memoryPrompt}` : "Reader memory: none yet.",
   ].join("\n");
   const contextLines = [
-    `Document: ${digest.title} (${digest.authors}, ${digest.year})`,
+    `Document: ${meta.documentTitle || digest.title} (${digest.authors}, ${digest.year})`,
     `Meta tag: ${metaTagText(meta)}`,
     `Page: ${meta.page}`,
     meta.selection ? `Selected text: "${meta.selection}"` : "Selected text: (none; use the context around the pointer)",
@@ -318,8 +319,23 @@ function normalizePath(raw: unknown, input: { digest: Digest; meta: CurrentTextM
   const data = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   const gapsRaw = Array.isArray(data.gaps) ? data.gaps : [];
   const stepsRaw = Array.isArray(data.steps) ? data.steps : [];
+  const sourceFields = (
+    obj: Record<string, unknown>,
+  ): Pick<LearningPathGap, "sourceId" | "sourceUrl" | "sourcePage" | "sourceQuote"> => {
+    const result: Pick<LearningPathGap, "sourceId" | "sourceUrl" | "sourcePage" | "sourceQuote"> = {};
+    const sourceId = asString(obj.sourceId ?? obj.source_id);
+    const sourceUrl = asString(obj.sourceUrl ?? obj.source_url);
+    const sourceQuote = asString(obj.sourceQuote ?? obj.source_quote);
+    const sourcePageRaw = obj.sourcePage ?? obj.source_page;
+    const sourcePage = typeof sourcePageRaw === "number" ? sourcePageRaw : Number(sourcePageRaw);
+    if (sourceId) result.sourceId = sourceId;
+    if (sourceUrl) result.sourceUrl = sourceUrl;
+    if (sourceQuote) result.sourceQuote = sourceQuote;
+    if (Number.isFinite(sourcePage) && sourcePage > 0) result.sourcePage = sourcePage;
+    return result;
+  };
   const gaps: LearningPathGap[] = gapsRaw
-    .map((item) => {
+    .map((item): LearningPathGap | null => {
       const g = (item && typeof item === "object" ? item : {}) as Record<string, unknown>;
       const concept = asString(g.concept ?? g.name);
       if (!concept) return null;
@@ -329,11 +345,12 @@ function normalizePath(raw: unknown, input: { digest: Digest; meta: CurrentTextM
         bridge: asString(g.bridge ?? g.explanation, "Start with a plain-language intuition, then connect it to the passage."),
         firstStep: asString(g.firstStep ?? g.first_step, "Read the linked margin mark and ask the coach for a concrete example."),
         checkQuestion: asString(g.checkQuestion ?? g.check_question, `In one sentence, what does ${concept} let you do here?`),
+        ...sourceFields(g),
       };
     })
     .filter((g): g is LearningPathGap => g !== null);
   const steps: LearningPathStep[] = stepsRaw
-    .map((item, index) => {
+    .map((item, index): LearningPathStep => {
       const s = (item && typeof item === "object" ? item : {}) as Record<string, unknown>;
       const title = asString(s.title ?? s.name, `Step ${index + 1}`);
       return {
@@ -343,6 +360,7 @@ function normalizePath(raw: unknown, input: { digest: Digest; meta: CurrentTextM
         proof: asString(s.proof ?? s.check ?? s.checkQuestion, "You can answer the recall question without looking back."),
         concept: asString(s.concept) || undefined,
         assistance: asString(s.assistance ?? s.help, "Right-click the passage and ask the coach to bridge it."),
+        ...sourceFields(s),
       };
     })
     .filter((s) => Boolean(s.title));
@@ -376,9 +394,12 @@ export async function buildLearningPath(
   const { digest, meta, target, memoryPrompt } = input;
   const system = [
     "You design minimal prerequisite bridges for a reader.",
-    "Return ONLY a JSON object with keys: target (string), whyItMatters (string), assumed (string[]), gaps (array of {concept, whyNeeded, bridge, firstStep, checkQuestion}), steps (array of {title, goal, activity, proof, concept?, assistance}).",
+    "Return ONLY a JSON object with keys: target (string), whyItMatters (string), assumed (string[]), gaps (array of {concept, whyNeeded, bridge, firstStep, checkQuestion, sourceId?, sourcePage?, sourceQuote?}), steps (array of {title, goal, activity, proof, concept?, assistance, sourceId?, sourcePage?, sourceQuote?}).",
+    "Use sourceId ONLY from the SOURCE CATALOG below when a gap or step maps to that source; include sourcePage and a short exact sourceQuote only if you are confident it appears there. Never invent URLs or citations.",
     "Keep gaps and steps to concrete, small units (up to 3 gaps, 3 steps, short sentences). Bridge missing prerequisites with plain intuition first, then reconnect to the exact passage.",
     "Do not invent citations or numbers. If the prerequisite is already in the document, mention the relevant concept.",
+    "SOURCE CATALOG:",
+    sourceCatalogPrompt(),
     memoryPrompt ? `Reader memory:\n${memoryPrompt}` : "",
   ]
     .filter(Boolean)
@@ -408,6 +429,95 @@ export async function buildLearningPath(
     );
   }
   return normalizePath(parsed, { digest, meta, target });
+}
+
+export function fallbackPaperQuiz(digest: Digest): PaperQuizQuestion[] {
+  const mapped = digest.quiz.map((question, index) => {
+    const difficulty: PaperQuizQuestion["difficulty"] =
+      question.difficulty === "stretch" ? "hard" : index < 2 ? "easy" : "medium";
+    return {
+      id: `fallback-${digest.id}-${question.id}`,
+      difficulty,
+      question: question.question,
+      options: question.options,
+      answer: question.answer,
+      explanation: question.explanation,
+    };
+  });
+  if (mapped.length >= 4) return mapped;
+  return [
+    ...mapped,
+    {
+      id: `fallback-${digest.id}-summary`,
+      difficulty: "easy",
+      question: `Which sentence best captures the paper's central claim?`,
+      options: [
+        digest.summary.oneLine,
+        digest.summary.problem,
+        digest.thesis,
+        "The paper surveys unrelated methods without a central claim.",
+      ],
+      answer: 0,
+      explanation: digest.summary.oneLine,
+    },
+  ];
+}
+
+export async function buildPaperQuiz(
+  settings: LlmSettings,
+  input: { digest: Digest; memoryPrompt?: string },
+  serverStatus?: ServerKeyStatus,
+): Promise<PaperQuizQuestion[]> {
+  const { digest, memoryPrompt } = input;
+  const system = [
+    "You write post-paper retrieval questions for a careful reader.",
+    "Return ONLY a JSON object: {\"questions\":[{\"difficulty\":\"easy\"|\"medium\"|\"hard\",\"question\":string,\"options\":[4 strings],\"answer\":0-3 index,\"explanation\":string}]}.",
+    "Write 6 questions: 2 easy, 2 medium, 2 hard. Ground every question and explanation in the paper's thesis/summary/quiz/concepts. Do not invent numbers or citations.",
+    memoryPrompt ? `Reader memory:\n${memoryPrompt}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+  const user = [
+    `Paper: ${digest.title}`,
+    `Thesis: ${digest.thesis}`,
+    `One line: ${digest.summary.oneLine}`,
+    `Problem: ${digest.summary.problem}`,
+    `Insight: ${digest.summary.insight}`,
+    `Evidence: ${digest.summary.evidence.join("; ")}`,
+    `Limits: ${digest.summary.limits.join("; ")}`,
+    `Concepts: ${digest.concepts.map((c) => `${c.label}: ${c.short}`).join(" | ")}`,
+    `Existing quiz: ${digest.quiz.map((q) => q.question).join(" | ")}`,
+  ].join("\n");
+  const raw = await chatCompletion(settings, [
+    { role: "system", content: system },
+    { role: "user", content: user },
+  ], { maxTokens: 1800, temperature: 0.25 }, serverStatus);
+  const parsed = extractJson(raw) as { questions?: unknown };
+  const rawQuestions = Array.isArray(parsed.questions) ? parsed.questions : [];
+  const questions: PaperQuizQuestion[] = rawQuestions
+    .map((item, index) => {
+      const q = (item && typeof item === "object" ? item : {}) as Record<string, unknown>;
+      const question = asString(q.question);
+      const options = asStringArray(q.options).slice(0, 4);
+      const answerRaw = typeof q.answer === "number" ? q.answer : Number(q.answer);
+      const difficultyRaw = asString(q.difficulty, "medium").toLowerCase();
+      const difficulty: PaperQuizQuestion["difficulty"] =
+        difficultyRaw === "easy" || difficultyRaw === "hard" ? difficultyRaw : "medium";
+      if (!question || options.length < 2 || !Number.isFinite(answerRaw) || answerRaw < 0 || answerRaw >= options.length) {
+        return null;
+      }
+      return {
+        id: `paper-${digest.id}-${index}`,
+        difficulty,
+        question,
+        options,
+        answer: answerRaw,
+        explanation: asString(q.explanation, "Check the explanation in the paper."),
+      };
+    })
+    .filter((q): q is PaperQuizQuestion => q !== null);
+  if (questions.length < 3) throw new Error("The model did not return enough valid quiz questions.");
+  return questions;
 }
 
 export async function reflectOnLearning(

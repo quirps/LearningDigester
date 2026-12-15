@@ -827,7 +827,7 @@ export function PrerequisiteTree({
     <section className={`tree-panel${expanded ? " is-expanded" : ""}`} data-tree-id={currentPath.id}>
       <header className="tree-head">
         <div>
-          <div className="eyebrow">Interactive prerequisite tree</div>
+          <div className="eyebrow">Prerequisite tree</div>
           <h4>
             <GitBranch size={15} /> {currentPath.target}
           </h4>
@@ -1042,7 +1042,7 @@ export function PrerequisiteTree({
         </div>
       </div>
 
-      <p className="tree-hint">Drag nodes to rearrange · drag background to pan · click a node to open its source and return to your exact place.</p>
+      <p className="tree-hint">Drag nodes · click a node to open its source · Back restores your place</p>
 
       {treeError && <div className="ask-result ask-error">{treeError}</div>}
 
@@ -1064,15 +1064,15 @@ export function PrerequisiteTree({
             <span className="tree-focus-time">~{focused.estimatedMinutes} min</span>
           </div>
           <div className="tree-quick-digest">
-            <span>Quick digest · you do not need an entire read-through</span>
+            <span>Quick digest</span>
             <p>{focused.quickDigest}</p>
             <p className="tree-connection">
-              <strong>Connects to parent{parent ? ` (${parent.label})` : ""}:</strong> {focused.connection}
+              <strong>Parent{parent ? ` (${parent.label})` : ""}:</strong> {focused.connection}
             </p>
           </div>
           {children.length > 0 && (
             <div className="tree-children-first">
-              <span>Digest these children first</span>
+              <span>Digest first</span>
               <div className="tree-child-chips">
                 {children.map((child) => (
                   <button
@@ -1089,17 +1089,13 @@ export function PrerequisiteTree({
             </div>
           )}
           {focused.gap && (
-            <div className="tree-focus-detail">
-              <div><span>Goal with this source</span>{focused.gap.whyNeeded}</div>
-              <div><span>Optional pivotal exercise</span>{focused.gap.firstStep}</div>
-              <div><span>Think or discuss</span>{focused.gap.checkQuestion}</div>
+            <div className="tree-focus-prompt">
+              <span>Try</span> {focused.gap.firstStep}
             </div>
           )}
           {focused.step && (
-            <div className="tree-focus-detail">
-              <div><span>Goal</span>{focused.step.goal}</div>
-              <div><span>Optional exercise</span>{focused.step.activity}</div>
-              <div><span>You are ready when</span>{focused.step.proof}</div>
+            <div className="tree-focus-prompt">
+              <span>Do</span> {focused.step.activity}
             </div>
           )}
 

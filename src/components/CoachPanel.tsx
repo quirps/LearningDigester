@@ -1,16 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import {
-  BookOpen,
-  Brain,
-  Lightbulb,
-  ListChecks,
-  Route,
-  Sparkles,
-  Target,
-  ThumbsDown,
-  ThumbsUp,
-  Wand2,
-} from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Brain, Lightbulb, Route, Sparkles, ThumbsDown, ThumbsUp, Wand2 } from "lucide-react";
 import type { Annotation, Digest, LearningPath } from "../types";
 import type { CurrentTextMeta } from "../lib/context";
 import { metaTagText, shortenText } from "../lib/context";
@@ -23,7 +12,6 @@ import {
   type ServerKeyStatus,
 } from "../lib/llm";
 import type { ChatTurn, FeedbackOutcome, ShortTermMemory } from "../lib/memory";
-import { LearningPathView } from "./LearningPathView";
 
 export interface CoachRequest {
   nonce: number;
@@ -49,20 +37,17 @@ interface CoachPanelProps {
   onPath: (path: LearningPath) => void;
 }
 
-const QUICK_ACTIONS: { action: CoachAction; label: string; icon: typeof Sparkles; prompt?: string }[] = [
-  { action: "explain", label: "Explain simply", icon: Wand2 },
+const QUICK_ACTIONS: { action: CoachAction; label: string; icon: typeof Sparkles }[] = [
+  { action: "explain", label: "Explain", icon: Wand2 },
   { action: "example", label: "Example", icon: Lightbulb },
-  { action: "define", label: "Define terms", icon: BookOpen },
-  { action: "summary", label: "Summarize", icon: ListChecks },
-  { action: "prereq", label: "Prerequisite path", icon: Route },
-  { action: "quiz", label: "Quiz me", icon: Target },
-  { action: "confused", label: "I'm stuck", icon: Brain },
-  { action: "context", label: "Role in argument", icon: Route },
+  { action: "prereq", label: "Prereq tree", icon: Route },
+  { action: "quiz", label: "Quiz", icon: Sparkles },
+  { action: "confused", label: "Stuck", icon: Brain },
 ];
 
 const FEEDBACK_OPTIONS: { outcome: FeedbackOutcome; label: string; icon?: typeof ThumbsUp; tone: string }[] = [
   { outcome: "helped", label: "Helped", icon: ThumbsUp, tone: "good" },
-  { outcome: "got-it", label: "I can explain it", icon: Sparkles, tone: "good" },
+  { outcome: "got-it", label: "Got it", icon: Sparkles, tone: "good" },
   { outcome: "too-basic", label: "Too basic", tone: "warn" },
   { outcome: "too-hard", label: "Too hard", tone: "warn" },
   { outcome: "confused", label: "Still fuzzy", icon: ThumbsDown, tone: "bad" },
@@ -90,14 +75,12 @@ export function CoachPanel({
   const [question, setQuestion] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const [localPath, setLocalPath] = useState<LearningPath | null>(null);
   const [answeredMeta, setAnsweredMeta] = useState<CurrentTextMeta>(meta);
   const [feedbackByTurn, setFeedbackByTurn] = useState<Record<string, FeedbackOutcome>>({});
   const [lastAssistantId, setLastAssistantId] = useState<string | null>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const lastNonce = useRef<number>(-1);
   const modelReady = canCallModel(settings, serverStatus);
-
   const turns = session.recentTurns;
 
   useEffect(() => {
@@ -115,13 +98,11 @@ export function CoachPanel({
   async function runAction(action: CoachAction, askMeta: CurrentTextMeta, query: string) {
     setError("");
     if (!modelReady) {
-      setError("No model key is ready. Add one in Settings, or set DEEPSEEK_API_KEY / OPENROUTER_API_KEY in .env on the local server.");
+      setError("No model key. Open Settings.");
       return;
     }
     const userVisibleText =
-      query.trim() ||
-      QUICK_ACTIONS.find((q) => q.action === action)?.label ||
-      "Ask about this passage";
+      query.trim() || QUICK_ACTIONS.find((q) => q.action === action)?.label || "Explain this";
 
     const userTurn: ChatTurn = {
       id: uid("turn"),
@@ -145,22 +126,14 @@ export function CoachPanel({
           askMeta.selection.trim() ||
           activeAnnotation?.title ||
           askMeta.annotationTitle ||
-          `The passage on page ${askMeta.page}`;
+          `Page ${askMeta.page}`;
         const path = await buildLearningPath(
           settings,
           { digest, meta: askMeta, target, memoryPrompt },
           serverStatus,
         );
         onPath(path);
-        setLocalPath(path);
-        answer = [
-          `I mapped a prerequisite path for “${path.target}”.`,
-          path.whyItMatters,
-          path.gaps.length
-            ? `Gaps to bridge: ${path.gaps.map((g) => g.concept).join(", ")}.`
-            : "No major prerequisite gaps detected; follow the steps below.",
-          `Next step: ${path.steps[0]?.title ?? "Start with the first step"} — ${path.steps[0]?.activity ?? "ask for a concrete example"}.`,
-        ].join("\n");
+        answer = `Built a tree for “${path.target}” (${path.gaps.length} prerequisites). Open the Tree tab to explore it.`;
       } else {
         answer = await askCoach(
           settings,
@@ -198,24 +171,20 @@ export function CoachPanel({
     void runAction("ask", meta, question);
   }
 
-  const latestPath = useMemo(() => localPath, [localPath]);
-
   return (
     <div className="coach-pane">
       <div className="coach-head">
         <div>
-          <div className="eyebrow">Live coach</div>
-          <h3>Ask with full context</h3>
+          <div className="eyebrow">Coach</div>
+          <h3>Ask with context</h3>
         </div>
         <span className={`coach-model ${modelReady ? "is-ready" : "is-missing"}`}>
-          {modelReady ? "Model ready" : "Add key"}
+          {modelReady ? "Ready" : "No key"}
         </span>
       </div>
 
-      <div className="meta-tag-box">
-        <span className="meta-tag-label">Current text meta tag</span>
-        <code>{metaTagText(meta)}</code>
-        {meta.selection && <blockquote>{shortenText(meta.selection, 240)}</blockquote>}
+      <div className="coach-context-line" title={metaTagText(meta)}>
+        {shortenText(metaTagText(meta), 120)}
       </div>
 
       <div className="coach-quick" aria-label="Quick actions">
@@ -244,25 +213,17 @@ export function CoachPanel({
               submitQuestion();
             }
           }}
-          rows={3}
-          placeholder="Ask about the current passage, selection, or your right-click target… (Ctrl+Enter to send)"
+          rows={2}
+          placeholder="Ask about the current passage… (Ctrl+Enter)"
         />
         <div className="coach-compose-actions">
-          <button
-            type="button"
-            className="btn btn-primary btn-sm"
-            disabled={loading}
-            onClick={submitQuestion}
-          >
+          <button type="button" className="btn btn-primary btn-sm" disabled={loading} onClick={submitQuestion}>
             <Sparkles size={14} />
-            {loading ? "Thinking…" : "Ask coach"}
+            {loading ? "Thinking…" : "Ask"}
           </button>
           <button type="button" className="btn btn-ghost btn-sm" onClick={onOpenSettings}>
-            {modelReady ? "Model settings" : "Add a model key"}
+            Settings
           </button>
-          <span className="ask-provider">
-            {settings.provider === "deepseek" ? "DeepSeek" : "OpenRouter"} · {settings.model || "default"}
-          </span>
         </div>
       </div>
 
@@ -270,27 +231,14 @@ export function CoachPanel({
         <div className="ask-result ask-error">
           <div>{error}</div>
           <button type="button" className="btn btn-ghost btn-sm" onClick={onOpenSettings}>
-            Open Settings
+            Settings
           </button>
         </div>
       )}
 
-      {latestPath && (
-        <LearningPathView
-          path={latestPath}
-          onAsk={(q) => void runAction("ask", meta, q)}
-        />
-      )}
-
       <div className="coach-thread">
         {turns.length === 0 && !loading && (
-          <div className="coach-empty">
-            <strong>Context follows you.</strong>
-            <p>
-              Right-click any text in the paper for actions, or select a sentence and ask here. The current meta tag,
-              your short-term session, and long-term learning memory travel with every question.
-            </p>
-          </div>
+          <div className="coach-empty">Right-click text or drag a box, then ask.</div>
         )}
         {turns.map((turn) => {
           const isLastAssistant = turn.id === lastAssistantId;
@@ -299,12 +247,10 @@ export function CoachPanel({
             <div key={turn.id} className={`coach-turn coach-${turn.role}`}>
               <div className="coach-turn-top">
                 <span>{turn.role === "user" ? "You" : "Coach"}</span>
-                <span>{turn.metaTag ? shortenText(turn.metaTag, 90) : `p. ${turn.page ?? meta.page}`}</span>
               </div>
               <div className="coach-turn-text">{turn.text}</div>
               {turn.role === "assistant" && isLastAssistant && (
                 <div className="coach-feedback">
-                  <span>How did this interaction go?</span>
                   <div className="coach-feedback-row">
                     {FEEDBACK_OPTIONS.map(({ outcome, label, icon: Icon, tone }) => (
                       <button
@@ -322,17 +268,7 @@ export function CoachPanel({
                       </button>
                     ))}
                   </div>
-                  {feedback && (
-                    <p className="coach-adapt-note">
-                      Saved to memory. The coach will {feedback === "helped" || feedback === "got-it"
-                        ? "match this depth and raise the challenge next."
-                        : feedback === "too-basic"
-                          ? "go deeper with more precise terms next time."
-                          : feedback === "too-hard"
-                            ? "bridge prerequisites before this idea."
-                            : "slow down and rebuild the missing piece."}
-                    </p>
-                  )}
+                  {feedback && <p className="coach-adapt-note">Saved.</p>}
                 </div>
               )}
             </div>
@@ -340,8 +276,7 @@ export function CoachPanel({
         })}
         {loading && (
           <div className="coach-turn coach-assistant">
-            <div className="coach-turn-top"><span>Coach</span><span>thinking with memory + context…</span></div>
-            <div className="ask-loading">Reading the meta tag, nearby text, and your recent history…</div>
+            <div className="ask-loading">Thinking…</div>
           </div>
         )}
       </div>

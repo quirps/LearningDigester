@@ -2,7 +2,8 @@
 
 - **Date:** 2026-12-15
 - **Repo:** https://github.com/quirps/LearningDigester (pushed to `main`)
-- **Installer (latest):** https://github.com/quirps/LearningDigester/releases/tag/v0.1.4 (prerelease; unsigned; SHA-256 `39C6818392D4D8B592EBB6BBD072ECF84EDA6C836EACFC8DB92F5998D93AED1B`)
+- **Installer (latest):** https://github.com/quirps/LearningDigester/releases/tag/v0.1.5 (prerelease; unsigned; SHA-256 `CB62C69521E6556C73CD33B0179FC7C6CB04D0721C4894A7DEA3526434268E04`)
+- **Installer (v0.1.4):** https://github.com/quirps/LearningDigester/releases/tag/v0.1.4 (prerelease; unsigned; SHA-256 `39C6818392D4D8B592EBB6BBD072ECF84EDA6C836EACFC8DB92F5998D93AED1B`)
 - **Installer (v0.1.3):** https://github.com/quirps/LearningDigester/releases/tag/v0.1.3 (prerelease; unsigned; SHA-256 `60EFA8A535A313C63CB92116795E1D4D217E9697DBB0C276193EA4FAEC94672B`)
 - **Installer (v0.1.2):** https://github.com/quirps/LearningDigester/releases/tag/v0.1.2 (prerelease; unsigned; SHA-256 `48B2B6BF57EF9DAA617F1DFE1BCACF91A71517BC5E32499693198CA04C1D61BF`)
 - **Installer (v0.1.1):** https://github.com/quirps/LearningDigester/releases/tag/v0.1.1 (prerelease; unsigned; SHA-256 `40E376D20E08316104E0C02C81266FA7B0AD0FFF843565F7504C255B5780E3B0`)
@@ -15,6 +16,17 @@
   - API + local models eventually; **DeepSeek is the initial default**, OpenRouter is the fallback. No keys were present in the session environment or stored in the repo.
   - Pilot source: original *Attention Is All You Need* PDF (arXiv:1706.03762), then iterate.
   - License: MIT. Push directly to `main`.
+
+## Follow-up session — desktop-only declutter + full-view panes + real zoom fix (2026-12-15 v0.1.5)
+
+### Implemented and verified (desktop app)
+
+- **Desktop-only focus:** browser preview is no longer the target surface; verification is via the real Tauri WebView2 desktop smoke (`npm run smoke:desktop -- 9222`). Removed stale browser smoke scripts/reports and package scripts.
+- **Full-view panes:** clicking either the PDF/reader or the side panel now collapses the other pane so the focused pane takes the full 1440px workspace. Topbar buttons `Reader full view` / `Tree panel full view` swap panes directly. Verified reader 1440 / side display none and side 1440 / reader display none.
+- **Real zoom fix:** replaced CSS zoom (which did not reliably resize visually) with actual per-page width re-render (`PdfReader` uses `BASE_PAGE_WIDTH * zoom` for canvas, text layer, highlights, and box coordinates). Verified desktop `.pdf-page` width 780 -> 858 (110%) -> 780 reset, and Ctrl +/-/0 plus toolbar buttons. Box selection remains scale-correct.
+- **Declutter/strip-down:** side tabs are now only **Tree / Notes / Coach** (default **Tree**); removed reader legend, topbar file-load buttons/brand subtitle/doc subtitle/mark counter/progress bar, meta-bar action buttons, verbose meta tag (compact `p. X · "excerpt"`), Journey stats/memory/reflection/preferences panels, giant path card in Coach, and verbose settings/coach copy. Journey is now header + minimal path actions + tree; Coach has 5 quick actions and concise thread/feedback; notes is pinned highlight + ask only. Bundle size dropped (1594 modules, 6.48 MiB installer).
+- **Desktop smoke passed:** side tabs `["Tree","Notes","Coach"]`, legend removed, compact meta, native fullscreen command ok, zoom width 780->858->780, annotations 69->0->69, full-view pane widths 1440, tree 6 nodes, quick digest, source deep-link tab open, optional quiz present, 0 console/page errors.
+- **Version/build:** bumped to `0.1.5`; `learning-digester.exe` SHA-256 `32B6C7823E29ACF20236E37F25CD31B845472522BCCBFDE97C95FD8E0D7ADFEA`; NSIS installer 6,794,325 bytes SHA-256 `CB62C69521E6556C73CD33B0179FC7C6CB04D0721C4894A7DEA3526434268E04`.
 
 ## Follow-up session — reader view controls: zoom, annotations, fullscreen, collapse panes (2026-12-15 v0.1.4)
 

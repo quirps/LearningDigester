@@ -9,41 +9,38 @@
         "deepseek": true,
         "openrouter": true
       },
-      "metaTag": "p. 1 · Attention Is All You Need · CLAIM · The whole paper in one sentence · attention+encoder-decoder · \"We propose a new simple network architecture, the Transformer, based solely on attention mechanisms, dispensi…\"",
-      "textSpans": 2490
+      "textSpans": 2490,
+      "sideTabs": [
+        "Tree",
+        "Notes",
+        "Coach"
+      ],
+      "legendCount": 0,
+      "metaText": "p. 1 · \"We propose a new simple network architecture, the Transformer, based solely on attentio…\""
     },
     "desktopFullscreen": "ok",
-    "contextMenu": {
-      "items": 13,
-      "head": "Attention Is All You Need"
+    "zoom": {
+      "widthBefore": 780,
+      "widthZoomed": 858,
+      "zoomLabel": "110%",
+      "widthReset": 780
     },
-    "desktopCoach": {
-      "answerChars": 1042,
-      "preview": "The highlighted text is just the paper's title: **\"Attention Is All You Need.\"** It's a deliberate pun — the authors are claiming that *attention alone* is suff"
+    "annotations": {
+      "marksOn": 69,
+      "marksOff": 0,
+      "marksBack": 69
     },
-    "desktopFeedback": {
-      "feedbackEvents": 1,
-      "reflections": 1
+    "fullView": {
+      "sideWidth": 1440,
+      "readerDisplay": "none",
+      "readerWidth": 1440,
+      "sideDisplay": "none"
     },
-    "journey": {
-      "stats": 4,
-      "treePanel": 1,
-      "nodes": 10,
-      "edges": 9,
-      "target": "Self-attention",
-      "quickDigest": "QUICK DIGEST · YOU DO NOT NEED AN ENTIRE READ-THROUGH\n\nThis local map follows the document's own concept edges. It is a safe route when prer",
-      "optionalQuiz": 1
-    },
-    "desktopPaneFocus": {
-      "sideWide": 900,
-      "readerNarrow": 540,
-      "sideNarrow": 425,
-      "readerWide": 1015
-    },
-    "desktopSource": {
+    "tree": {
+      "nodes": 6,
+      "quickDigest": "QUICK DIGEST\n\nA lightweight local route from the paper's concept edges.\n\nParent: This is the destination node; its child",
       "sourceTab": "Neural Machine Translation by…",
-      "activeTabAfterBack": "Attention Is All You Need",
-      "focusNode": "gap-0"
+      "optionalQuiz": 1
     }
   },
   "consoleErrors": [],

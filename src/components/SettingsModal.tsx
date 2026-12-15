@@ -61,8 +61,7 @@ export function SettingsModal({ settings, serverStatus, onSave, onClose }: Setti
 
         <div className="modal-body">
           <p className="modal-lede">
-            The bundled Attention digest, figures, animation, and recall checks work with no key. A key only powers the{" "}
-            <strong>Explain more</strong> action. DeepSeek is the default; OpenRouter is the fallback for other models.
+            Key stays local. DeepSeek is default; OpenRouter is fallback.
           </p>
 
           <div className="field">
@@ -99,8 +98,8 @@ export function SettingsModal({ settings, serverStatus, onSave, onClose }: Setti
             </div>
             <span className="field-hint">
               {serverStatus[provider]
-                ? `A server-side ${PROVIDER_DEFAULTS[provider].label} key is already configured in .env. Leave this blank to use it, or paste a key to override it locally.`
-                : "Stored only in this app profile (localStorage) and sent through the local proxy or Tauri command; it is never bundled into the app or committed."}
+                ? `${PROVIDER_DEFAULTS[provider].label} key configured in .env — leave blank to use it.`
+                : "Stored locally; never bundled or committed."}
             </span>
           </label>
 
@@ -127,11 +126,6 @@ export function SettingsModal({ settings, serverStatus, onSave, onClose }: Setti
             </label>
           </div>
 
-          <div className="modal-note">
-            <strong>Pipeline parity.</strong> <code>npm run digest -- &lt;paper.pdf&gt;</code> reads <code>DEEPSEEK_API_KEY</code> or{" "}
-            <code>OPENROUTER_API_KEY</code> from the environment. The app never reads those env vars; it uses the key saved here.
-            If the browser blocks a direct request (CORS), use the OpenRouter option or the CLI for the same explanation.
-          </div>
         </div>
 
         <footer className="modal-foot">

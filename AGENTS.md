@@ -8,14 +8,12 @@ Local-first reading copilot: PDF page -> digest -> hover margin notes, concept m
 - Install: `npm install`
 - Typecheck + web build: `npm run build`
 - Dev server: `npm run dev` (port 5173). Never run it untracked; use the AIUniverse launcher or a harness job.
-- Preview: `npm run preview` (port 4173). The Vite config includes a server-side `/api/llm` proxy that reads `.env` (never bundled).
-- Browser smoke (needs preview running): `npm run smoke -- http://127.0.0.1:4173/`
-- Interactive live smoke (needs preview + `.env` for AI checks): `npm run smoke:interactive -- http://127.0.0.1:4173/`
 - Extract page text: `npm run extract -- <pdf> <out.json>`
 - Validate a digest: `npm run validate -- <digest.json> <pages-text.json>`
 - Generate a digest: `npm run digest -- <pdf>` (needs `DEEPSEEK_API_KEY`, or `OPENROUTER_API_KEY` + `--provider openrouter`)
 - Desktop build (local private Rust/GNU): `.\scripts\build-desktop.ps1`; run built exe: `.\scripts\run-desktop.ps1` (use `-DebugPort 9222` for CDP smoke)
-- Desktop smoke (running desktop with remote debugging): `npm run smoke:desktop -- 9222`
+- Desktop smoke (the primary test; running desktop with remote debugging): `npm run smoke:desktop -- 9222`
+- This is a desktop app: do not start/highlight browser previews; verify UI via the desktop smoke.
 - Comprehensive uninstall: `.\scripts\uninstall.ps1 -DryRun` then without `-DryRun` (add `-Force` to skip prompt, `-KeepRepo` to keep source)
 
 ## Rules
@@ -45,11 +43,11 @@ Local-first reading copilot: PDF page -> digest -> hover margin notes, concept m
 - Desktop shell + private toolchain: `src-tauri/` (Tauri 2; config in `src-tauri/tauri.conf.json`), `.tools/` (gitignored), `scripts/dev-env.ps1`, `scripts/build-desktop.ps1`, `scripts/run-desktop.ps1`
 - Uninstall: `scripts/uninstall.ps1` (this repo); Photo Pipeline uses `kit/deploy/uninstall.ps1` (+ install-root copy)
 - Prior-art rationale: `docs/landscape.md`
-- Last verified evidence: `docs/smoke-report.json`, `docs/interactive-smoke-report.json`, `docs/desktop-smoke-report.json`, `docs/screenshots/`
+- Last verified evidence: `docs/desktop-smoke-report.json` (desktop CDP smoke)
 
 ## Known gotchas
 
-- The preview server serves `dist/`; run `npm run build` after source changes before `npm run smoke`.
+- Desktop is the product surface. `npm run build` writes `dist/`; `.scripts\build-desktop.ps1` runs the Tauri build (and its beforeBuild `npm run build`). Avoid browser/preview work unless specifically requested.
 - `pdfjs-dist` is pinned at 4.10.38; v5 changed worker/text APIs. The worker is imported with `?url` in `PdfReader.tsx`.
 - The `page.render` call needs `canvasContext` + `viewport`; TypeScript types come from `pdfjs-dist/types/src/display/api` for `TextItem`.
 - `npm run build` prints Vite chunk-size warnings (Mermaid is large). They are warnings, not failures.
@@ -63,5 +61,6 @@ Local-first reading copilot: PDF page -> digest -> hover margin notes, concept m
 - Pane focus uses `onClickCapture` (not pointer-down) on reader/side pane — pointer-down layout shifts can swallow button clicks during the CSS transition. Classes `.workspace.focus-reader` / `.focus-sidebar` control the majority-space grid.
 - Drag-box selection: left-drag on `.page-surface` draws `.box-selection` and gathers text intersecting the box (works over text/diagrams/charts); Shift+drag keeps native text selection; single click drops `.point-pin`; `.box-actions` provides Ask/Explain/Example/Prereqs/Save/Clear. Meta source is `box` or `cursor`.
 - Place persistence: `ld.places.v1` stores `PlaceSnapshot` per view key (`main`, `source:<id>`) on scroll/state changes; restore scroll instantly (temporarily set `scrollBehavior = "auto"` and wait for `.page-placeholder` to clear).
-- Zoom uses CSS `zoom` on `.pages`; any page coordinate math (drag-box, click point, right-click) must go through `clientToPage` because `getBoundingClientRect` is scaled. Collapse CSS uses single-column `grid-template-columns: minmax(0,1fr)` (not `0 1fr`) so the remaining pane isn't auto-placed into the 0-width track. View prefs persist in `ld.viewprefs.v1`; canvas annotations hidden with `Alt+T` by passing `annotations=[]` to `PdfReader`.
+- Zoom now re-renders pages at `pageWidth = 780 * zoom` (canvas/text/highlights/box coordinates all scale with layout); do NOT revert to CSS `zoom` on `.pages` (it did not reliably resize in WebView2). View prefs persist in `ld.viewprefs.v1`; annotations hidden with `Alt+T` by passing `annotations=[]` to `PdfReader`.
+- Pane focus is full-view: clicking a pane or the topbar `Reader full view` / `Tree panel full view` buttons collapses the other pane (single-column grid). Side tabs intentionally stripped to Tree / Notes / Coach; keep UI concise and low-verbosity.
 - Deep-link matching normalizes dashes/quotes/whitespace; quotes should be exact contiguous PDF text (avoid hyphenated line-break words like "architec-ture").

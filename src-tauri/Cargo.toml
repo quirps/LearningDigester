@@ -1,6 +1,6 @@
 [package]
 name = "learning-digester"
-version = "0.1.4"
+version = "0.1.5"
 description = "Local-first reading copilot: hoverable margin notes, concept maps, figures, animations, and recall checks over a PDF."
 authors = ["LearningDigester contributors"]
 license = "MIT"

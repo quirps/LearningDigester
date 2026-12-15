@@ -28,6 +28,7 @@ import { metaTagText, shortenText, type CurrentTextMeta } from "../lib/context";
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorker;
 
 const PAGE_CSS_WIDTH = 780;
+const BASE_PAGE_WIDTH = 780;
 
 interface PageTextRun {
   index: number;
@@ -68,6 +69,7 @@ interface PdfPageProps {
   pdf: PDFDocumentProxy;
   digest: Digest;
   pageNumber: number;
+  pageWidth: number;
   annotations: Annotation[];
   concepts: Digest["concepts"];
   selectedConceptId: string | null;
@@ -82,6 +84,7 @@ function PdfPage({
   pdf,
   digest,
   pageNumber,
+  pageWidth,
   annotations,
   concepts,
   selectedConceptId,
@@ -108,8 +111,8 @@ function PdfPage({
   } | null>(null);
   const [pointPin, setPointPin] = useState<{ x: number; y: number } | null>(null);
   const [size, setSize] = useState<{ width: number; height: number }>({
-    width: PAGE_CSS_WIDTH,
-    height: Math.round(PAGE_CSS_WIDTH * 1.294),
+    width: pageWidth,
+    height: Math.round(pageWidth * 1.294),
   });
   const [rects, setRects] = useState<HighlightRect[]>([]);
   const [layout, setLayout] = useState<PageTextLayout>({ text: "", runs: [] });
@@ -126,7 +129,7 @@ function PdfPage({
         const page = await pdf.getPage(pageNumber);
         if (cancelled) return;
         const base = page.getViewport({ scale: 1 });
-        const cssScale = PAGE_CSS_WIDTH / base.width;
+        const cssScale = pageWidth / base.width;
         const cssViewport = page.getViewport({ scale: cssScale });
         const dpr = Math.min(window.devicePixelRatio || 1, 2);
         const renderViewport = page.getViewport({ scale: cssScale * dpr });
@@ -161,7 +164,7 @@ function PdfPage({
       cancelled = true;
       renderTask?.cancel();
     };
-  }, [pdf, pageNumber, annotations]);
+  }, [pdf, pageNumber, annotations, pageWidth]);
 
   const pageMarks = annotations.filter((a) => a.page === pageNumber);
 
@@ -369,8 +372,14 @@ function PdfPage({
   }
 
   return (
-    <section className="pdf-page" id={`page-${pageNumber}`} data-page={pageNumber} aria-label={`Page ${pageNumber}`}>
-      <div className="page-label">
+    <section
+      className="pdf-page"
+      id={`page-${pageNumber}`}
+      data-page={pageNumber}
+      aria-label={`Page ${pageNumber}`}
+      style={{ width: pageWidth }}
+    >
+      <div className="page-label" style={{ width: pageWidth }}>
         <span>p. {pageNumber}</span>
         {pageMarks.length > 0 && <span>{pageMarks.length} mark{pageMarks.length === 1 ? "" : "s"}</span>}
       </div>
@@ -854,13 +863,14 @@ export function PdfReader({
           </div>
         )}
         {pdf && (
-          <div className="pages" style={{ zoom } as React.CSSProperties}>
+          <div className="pages">
             {Array.from({ length: numPages }, (_, i) => (
               <PdfPage
                 key={i + 1}
                 pdf={pdf}
                 digest={digest}
                 pageNumber={i + 1}
+                pageWidth={Math.round(BASE_PAGE_WIDTH * zoom)}
                 annotations={displayAnnotations}
                 concepts={digest.concepts}
                 selectedConceptId={selectedConceptId}
@@ -871,7 +881,7 @@ export function PdfReader({
                 onContextAction={onContextAction}
               />
             ))}
-            <footer className="reader-end">
+            <footer className="reader-end" style={{ width: Math.round(BASE_PAGE_WIDTH * zoom) }}>
               <span>End of {digest.title}</span>
               <span>
                 {annotations.length} marks across {new Set(annotations.map((a) => a.page)).size} pages

@@ -2627,6 +2627,38 @@ textarea:focus-visible,
   cursor: default;
 }
 
+.coach-context-line {
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tree-focus-prompt {
+  margin-top: 7px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: var(--surface-2);
+  color: var(--ink-2);
+  font-size: 11.2px;
+  line-height: 1.4;
+}
+
+.tree-focus-prompt span {
+  margin-right: 4px;
+  color: var(--muted);
+  font-size: 9.3px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
 .coach-compose textarea,
 .reflection-form textarea {
   display: block;
@@ -4341,6 +4373,12 @@ textarea:focus-visible,
 
 .reader-toolbar {
   row-gap: 4px;
+}
+
+.reader-toolbar-left {
+  display: flex;
+  align-items: center;
+  min-width: 0;
 }
 
 .reader-toolbar-right {

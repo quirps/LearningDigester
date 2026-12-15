@@ -4,9 +4,7 @@ import {
   Compass,
   Eye,
   EyeOff,
-  FileJson,
   Filter,
-  FolderOpen,
   Maximize2,
   Minimize2,
   PanelLeftClose,
@@ -14,7 +12,6 @@ import {
   PanelRightClose,
   PanelRightOpen,
   RotateCcw,
-  Route,
   Settings,
   Sparkles,
   Tag,
@@ -27,7 +24,7 @@ import { PdfReader } from "./components/PdfReader";
 import { SidePanel } from "./components/SidePanel";
 import { SettingsModal } from "./components/SettingsModal";
 import type { CoachRequest } from "./components/CoachPanel";
-import { KIND_META, KIND_ORDER } from "./lib/labels";
+
 import {
   canCallModel,
   fetchServerKeyStatus,
@@ -116,7 +113,16 @@ interface PlaceSnapshot {
 
 const PLACES_KEY = "ld.places.v1";
 const VIEW_PREFS_KEY = "ld.viewprefs.v1";
-const SIDE_TABS: SideTab[] = ["brief", "notes", "coach", "map", "figures", "animate", "recall", "journey"];
+const SIDE_TABS: SideTab[] = ["journey", "notes", "coach"];
+
+function compactMetaText(meta: CurrentTextMeta | null): string {
+  if (!meta) return "";
+  const excerpt = shortenText(meta.selection || meta.nearbyText || "", 88);
+  const parts = [`p. ${meta.page}`];
+  if (meta.box) parts.push(`box ${Math.round(meta.box.w)}x${Math.round(meta.box.h)}`);
+  if (excerpt) parts.push(`"${excerpt}"`);
+  return parts.join(" · ");
+}
 
 interface ViewPrefs {
   zoom: number;
@@ -199,7 +205,7 @@ export default function App() {
   const [pdfUrl, setPdfUrl] = useState(DEFAULT_PDF_URL);
   const [activeAnnotationId, setActiveAnnotationId] = useState<string | null>(null);
   const [selectedConceptId, setSelectedConceptId] = useState<string | null>(null);
-  const [tab, setTab] = useState<SideTab>("brief");
+  const [tab, setTab] = useState<SideTab>("journey");
   const [scrollTarget, setScrollTarget] = useState<{ id: string; nonce: number } | null>(null);
   const [page, setPage] = useState(1);
   const [numPages, setNumPages] = useState(15);
@@ -288,7 +294,7 @@ export default function App() {
     setActiveAnnotationId(null);
     setSelectedConceptId(null);
     setScrollTarget(null);
-    setTab("brief");
+    setTab("journey");
     setReaderView({ kind: "main" });
     setOpenSourceIds([]);
     setReaderHistory([]);
@@ -304,6 +310,8 @@ export default function App() {
     setProgressReady(true);
     if (saved.activeTab && SIDE_TABS.includes(saved.activeTab as SideTab)) {
       setTab(saved.activeTab as SideTab);
+    } else {
+      setTab("journey");
     }
     const storedPlaces = loadStoredPlaces();
     placeStoreRef.current = storedPlaces;
@@ -474,22 +482,13 @@ export default function App() {
     setShowAnnotations((prev) => !prev);
   }
 
-  function toggleReaderPane() {
-    if (!readerCollapsed) {
-      setReaderCollapsed(true);
-      setSideCollapsed(false);
-      setPaneFocus("sidebar");
-    } else {
+  function focusPane(pane: "reader" | "sidebar") {
+    setPaneFocus(pane);
+    if (pane === "reader") {
       setReaderCollapsed(false);
-    }
-  }
-
-  function toggleSidePane() {
-    if (!sideCollapsed) {
       setSideCollapsed(true);
-      setReaderCollapsed(false);
-      setPaneFocus("reader");
     } else {
+      setReaderCollapsed(true);
       setSideCollapsed(false);
     }
   }
@@ -537,13 +536,13 @@ export default function App() {
         return;
       }
       if (event.ctrlKey || event.metaKey) {
-        if (event.key === "+" || event.key === "=") {
+        if (event.key === "+" || event.key === "=" || event.code === "Equal" || event.code === "NumpadAdd") {
           event.preventDefault();
           changeZoom(0.1);
-        } else if (event.key === "-" || event.key === "_") {
+        } else if (event.key === "-" || event.key === "_" || event.code === "Minus" || event.code === "NumpadSubtract") {
           event.preventDefault();
           changeZoom(-0.1);
-        } else if (event.key === "0") {
+        } else if (event.key === "0" || event.code === "Digit0" || event.code === "Numpad0") {
           event.preventDefault();
           setReaderZoom(1);
         }
@@ -1069,7 +1068,6 @@ export default function App() {
   const currentPdfUrl = readerView.kind === "main" ? pdfUrl : currentSourceTab?.pdfUrl ?? "";
   const sourceLoading = readerView.kind === "source" && !currentSourceTab?.pdfUrl && !currentSourceTab?.error;
   const sourceError = readerView.kind === "source" ? currentSourceTab?.error : undefined;
-  const marksOnPage = currentReaderDigest.annotations.filter((a) => a.page === page).length;
   const keyMissing = !canCallModel(llmSettings, serverStatus);
 
   return (
@@ -1077,24 +1075,16 @@ export default function App() {
       <header className="topbar">
         <div className="brand">
           <span className="brand-mark">LD</span>
-          <div className="brand-text">
-            <div className="brand-name">Learning Digester</div>
-            <div className="brand-sub">Read once. Understand deeply.</div>
-          </div>
+          <div className="brand-name">Learning Digester</div>
         </div>
 
-        <div className="doc-meta" title={`${currentReaderDigest.title} — ${currentReaderDigest.authors}`}>
+        <div className="doc-meta" title={currentReaderDigest.title}>
           <div className="doc-title">{currentReaderDigest.title}</div>
-          <div className="doc-sub">
-            {currentReaderDigest.authors.split("(")[0].trim()} · {currentReaderDigest.venue}
-            {readerView.kind === "source" ? " · linked source" : ` · ${currentReaderDigest.readingTimeMin} min read`}
-          </div>
         </div>
 
         <div className="topbar-right">
           <div className="page-meter" aria-live="polite">
             <span>p. {page} / {numPages}</span>
-            <span className="page-meter-sub">{marksOnPage} marks here</span>
           </div>
           <button
             type="button"
@@ -1107,52 +1097,32 @@ export default function App() {
           </button>
           <button
             type="button"
-            className={`icon-btn${readerCollapsed ? " is-on" : ""}`}
-            title={readerCollapsed ? "Show reader pane" : "Collapse reader pane"}
-            aria-label={readerCollapsed ? "Show reader pane" : "Collapse reader pane"}
-            onClick={toggleReaderPane}
+            className={`icon-btn${paneFocus === "reader" && sideCollapsed ? " is-on" : ""}`}
+            title="Reader full view"
+            aria-label="Reader full view"
+            onClick={() => focusPane("reader")}
           >
-            {readerCollapsed ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}
+            <PanelLeftOpen size={17} />
           </button>
           <button
             type="button"
-            className={`icon-btn${sideCollapsed ? " is-on" : ""}`}
-            title={sideCollapsed ? "Show side panel" : "Collapse side panel"}
-            aria-label={sideCollapsed ? "Show side panel" : "Collapse side panel"}
-            onClick={toggleSidePane}
+            className={`icon-btn${paneFocus === "sidebar" && readerCollapsed ? " is-on" : ""}`}
+            title="Tree panel full view"
+            aria-label="Tree panel full view"
+            onClick={() => focusPane("sidebar")}
           >
-            {sideCollapsed ? <PanelRightOpen size={17} /> : <PanelRightClose size={17} />}
+            <PanelRightOpen size={17} />
           </button>
           <button
             type="button"
-            className="icon-btn"
-            title="Load a digest JSON"
-            aria-label="Load a digest JSON"
-            onClick={() => digestInputRef.current?.click()}
-          >
-            <FileJson size={18} />
-          </button>
-          <button
-            type="button"
-            className="icon-btn"
-            title="Open a local PDF"
-            aria-label="Open a local PDF"
-            onClick={() => pdfInputRef.current?.click()}
-          >
-            <FolderOpen size={18} />
-          </button>
-          <button
-            type="button"
-            className="btn btn-ghost btn-sm settings-btn"
+            className="icon-btn settings-btn"
+            title="Settings"
+            aria-label="Settings"
             onClick={() => setSettingsOpen(true)}
           >
-            <Settings size={16} />
-            Settings
+            <Settings size={17} />
             {keyMissing && <span className="key-dot" title="No model key saved yet" />}
           </button>
-        </div>
-        <div className="topbar-progress" aria-hidden="true">
-          <div style={{ width: `${Math.min(100, Math.max(2, (page / Math.max(1, numPages)) * 100))}%` }} />
         </div>
       </header>
 
@@ -1166,43 +1136,9 @@ export default function App() {
       )}
 
       <div className={`workspace focus-${paneFocus}${readerCollapsed ? " is-reader-collapsed" : ""}${sideCollapsed ? " is-side-collapsed" : ""}`}>
-        <main className="reader-pane" onClickCapture={() => setPaneFocus("reader")}>
+        <main className="reader-pane" onClickCapture={() => focusPane("reader")}>
           <div className="reader-toolbar">
-            <div className="legend" aria-label="Mark legend">
-              {KIND_ORDER.map((kind) => (
-                <span key={kind} className="legend-item" title={KIND_META[kind].legend}>
-                  <i className={`kind-dot dot-${kind}`} />
-                  {KIND_META[kind].label}
-                </span>
-              ))}
-            </div>
-            <div className="reader-toolbar-right">
-              <div className="reader-view-controls">
-                <button
-                  type="button"
-                  className={`reader-tool-btn${showAnnotations ? " is-on" : ""}`}
-                  title="Toggle annotations (Alt+T)"
-                  aria-pressed={showAnnotations}
-                  onClick={toggleAnnotations}
-                >
-                  {showAnnotations ? <Eye size={14} /> : <EyeOff size={14} />}
-                  <span>Marks</span>
-                </button>
-                <div className="zoom-controls" role="group" aria-label="PDF zoom">
-                  <button type="button" title="Zoom out (Ctrl+-)" aria-label="Zoom out" onClick={() => changeZoom(-0.1)}>
-                    <ZoomOut size={14} />
-                  </button>
-                  <button type="button" className="zoom-value" title="Reset zoom (Ctrl+0)" onClick={() => setReaderZoom(1)}>
-                    {Math.round(readerZoom * 100)}%
-                  </button>
-                  <button type="button" title="Zoom in (Ctrl++)" aria-label="Zoom in" onClick={() => changeZoom(0.1)}>
-                    <ZoomIn size={14} />
-                  </button>
-                  <button type="button" title="Reset zoom (Ctrl+0)" aria-label="Reset zoom" onClick={() => setReaderZoom(1)}>
-                    <RotateCcw size={13} />
-                  </button>
-                </div>
-              </div>
+            <div className="reader-toolbar-left">
               {selectedConcept ? (
                 <button type="button" className="filter-pill" onClick={() => handleSelectConcept(null)}>
                   <Filter size={12} />
@@ -1210,8 +1146,33 @@ export default function App() {
                   <X size={12} />
                 </button>
               ) : (
-                <span className="reader-hint">Drag a box · Shift+drag text · Ctrl +/- zoom · Alt+T marks</span>
+                <span className="reader-hint">Drag a box · right-click actions</span>
               )}
+            </div>
+            <div className="reader-toolbar-right">
+              <button
+                type="button"
+                className="reader-tool-btn"
+                title="Toggle annotations (Alt+T)"
+                aria-pressed={showAnnotations}
+                onClick={toggleAnnotations}
+              >
+                {showAnnotations ? <Eye size={15} /> : <EyeOff size={15} />}
+              </button>
+              <div className="zoom-controls" role="group" aria-label="PDF zoom">
+                <button type="button" title="Zoom out (Ctrl+-)" aria-label="Zoom out" onClick={() => changeZoom(-0.1)}>
+                  <ZoomOut size={14} />
+                </button>
+                <button type="button" className="zoom-value" title="Reset zoom (Ctrl+0)" onClick={() => setReaderZoom(1)}>
+                  {Math.round(readerZoom * 100)}%
+                </button>
+                <button type="button" title="Zoom in (Ctrl++)" aria-label="Zoom in" onClick={() => changeZoom(0.1)}>
+                  <ZoomIn size={14} />
+                </button>
+                <button type="button" title="Reset zoom (Ctrl+0)" aria-label="Reset zoom" onClick={() => setReaderZoom(1)}>
+                  <RotateCcw size={13} />
+                </button>
+              </div>
             </div>
           </div>
 
@@ -1260,29 +1221,10 @@ export default function App() {
           </div>
 
           <div className="current-meta-bar" aria-live="polite">
-            <span className="current-meta-icon"><Tag size={13} /> META</span>
+            <span className="current-meta-icon"><Tag size={12} /></span>
             <code className="current-meta-text" title={metaTagText(activeMeta)}>
-              {metaTagText(activeMeta)}
+              {compactMetaText(activeMeta)}
             </code>
-            <div className="current-meta-actions">
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={() => handleOpenCoach("ask", activeMeta, "", false)}
-              >
-                <Sparkles size={13} /> Ask
-              </button>
-              <button
-                type="button"
-                className="btn btn-ghost btn-sm"
-                onClick={() => handleOpenCoach("prereq", activeMeta, "", true)}
-              >
-                <Route size={13} /> Prereq path
-              </button>
-              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setTab("journey")}>
-                <Compass size={13} /> Journey
-              </button>
-            </div>
           </div>
 
           {sourceLoading && (
@@ -1355,7 +1297,7 @@ export default function App() {
           onOpenSource={handleOpenSource}
           onCompleteNode={handleCompleteNode}
           onQuizResult={handleQuizResult}
-          onActivate={() => setPaneFocus("sidebar")}
+          onActivate={() => focusPane("sidebar")}
         />
       </div>
 

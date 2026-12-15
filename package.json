@@ -1,7 +1,7 @@
 {
   "name": "learning-digester",
   "private": true,
-  "version": "0.1.4",
+  "version": "0.1.5",
   "type": "module",
   "description": "A local-first reading copilot that pre-digests dense documents into hoverable margin notes, concept maps, figures, animations, and recall checks.",
   "license": "MIT",
@@ -12,8 +12,6 @@
     "extract": "node scripts/extract-text.mjs",
     "digest": "node scripts/digest.mjs",
     "validate": "node scripts/validate-digest.mjs",
-    "smoke": "node scripts/smoke-ui.mjs",
-    "smoke:interactive": "node scripts/smoke-interactive.mjs",
     "smoke:desktop": "node scripts/smoke-desktop.mjs",
     "tauri": "tauri",
     "desktop:dev": "tauri dev",

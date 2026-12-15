@@ -27,6 +27,7 @@
   - Settings: opens with DeepSeek selected among 2 providers.
   - 0 page errors, 0 console errors.
 - `node scripts/validate-digest.mjs public/digests/attention-is-all-you-need.json <pages-text.json>` reports 29 annotations, 0 missing anchors, 0 unknown concepts, 0 invalid quiz items.
+- **Desktop build verified.** `npm run desktop:build:nsis` compiled the release binary at `src-tauri/target/release/learning-digester.exe` (about 11.3 MB) and produced `src-tauri/target/release/bundle/nsis/Learning Digester_0.1.0_x64-setup.exe` (4,445,510 bytes, 4.24 MiB). The release exe was launched through the tracked launcher: window title "Learning Digester", 1456×979, `Responding=True`, ~31 MB working set, and the full UI (PDF page 1 with highlights + Brief sidebar) rendered. Evidence: `docs/screenshots/09-desktop-window.png` (a system Google Drive toast is visible in the bottom-right corner; unrelated to the app). The first build log is `.ai/jobs/ld-desktop-build-2.*`; the first attempt (`ld-desktop-build`) was stopped during NSIS packaging under the no-progress rule after the Rust compile had finished, then rebuilt incrementally with the identifier changed to `com.learningdigester.desktop`.
 
 ### Implemented
 
@@ -42,7 +43,7 @@
 
 ### Not yet verified / not done
 
-- **Tauri binary has not been compiled.** `npm run desktop:build:nsis` and `npm run desktop:dev` are configured but were not run to completion. First Rust build will take a while. Check `src-tauri/target/release/bundle/nsis/`.
+- **Desktop interactions are not automated.** The exe launches and renders (screenshot evidence), but there is no Playwright/WebDriver coverage inside the Tauri WebView yet; the web smoke test covers the shared UI. `npm run desktop:dev` was not exercised. The first build downloads crates and takes ~4 minutes; incremental NSIS builds are fast.
 - **No live LLM call was made.** No `DEEPSEEK_API_KEY` or `OPENROUTER_API_KEY` was set in this session. `Explain more` and `npm run digest` are syntax-checked only. DeepSeek CORS from a browser is unverified; if it fails, use OpenRouter or move the call behind a Tauri command.
 - No key management beyond `localStorage`; in the desktop build the key should move to the Rust side or OS credential storage.
 - No streaming; `Explain more` waits for the full response (45s timeout).
@@ -55,12 +56,11 @@
 
 ## Next steps (in order)
 
-1. **Run the desktop build.**
-   ```powershell
-   npm install
-   npm run desktop:build:nsis
-   ```
-   Fix any Tauri config/capability issues. Launch the installer or `src-tauri/target/release/learning-digester.exe` and repeat the smoke checks against the real window. Note the window API currently exposes no Tauri JS APIs, so no extra capability should be required.
+1. **Automate and harden the desktop path.**
+   - Install the NSIS output on a clean Windows machine (or VM) and confirm it launches with WebView2 available.
+   - Add a desktop smoke path (Tauri WebDriver / tauri-driver or a WebView2 debugging port) so hover, map, figures, animation, and recall are exercised inside the real window, not just the browser.
+   - Confirm the release bundle loads `/papers/...` and `/digests/...` through Tauri's asset protocol on a second machine; the current evidence is one local launch + screenshot.
+   - The Windows installer is attached to the GitHub `v0.1.0` prerelease; the exe is in `src-tauri/target/release/` and the installer in `src-tauri/target/release/bundle/nsis/`.
 2. **Move model calls behind Rust.** Add a `tauri::command` that reads the key from a local config and posts to DeepSeek/OpenRouter, returning the answer. Keep the browser `fetch` path as a dev fallback. This removes the CORS question and keeps the key out of the web view.
 3. **Test `npm run digest` with a real key.** Copy `.env.example` → `.env`, set `DEEPSEEK_API_KEY`, run on `public/papers/attention-is-all-you-need.pdf` to a scratch output path, validate anchors, compare with the hand-authored digest. If anchors get dropped, add a second "repair anchors" pass that sends the dropped quotes and page text back to the model.
 4. **Add a second document** (an introductory attention article, per the original use case) and confirm the UI holds up with a different digest shape.

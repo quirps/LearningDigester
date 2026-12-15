@@ -2,7 +2,7 @@
 
 A local-first reading copilot for dense documents. It pre-digests a document into a **readable field of margin notes**, a **concept map**, **generated figures**, an **interactive animation**, and **active-recall checks** so the reader can understand the whole text instead of bouncing between a PDF and a chat box.
 
-**Status:** working web prototype (verified in a real browser) with a Windows desktop shell scaffolded in `src-tauri/`. The pilot document is the original *Attention Is All You Need* paper (Vaswani et al., 2017).
+**Status:** working web prototype (verified in a real browser) and a compiled Windows desktop build (Tauri 2 release exe + NSIS installer, launched and screenshot-verified). The pilot document is the original *Attention Is All You Need* paper (Vaswani et al., 2017).
 
 ![Reader with hover margin note](docs/screenshots/02-hover-margin-note.png)
 
@@ -45,7 +45,7 @@ npm run desktop:build:nsis   # Windows NSIS installer (recommended)
 npm run desktop:build   # all bundle targets for the host OS
 ```
 
-The desktop binary has not been compiled in this session (the web shell and Tauri configuration are in place; see [HANDOFF.md](HANDOFF.md) for the exact status). On Windows, a first build downloads Rust crates and can take several minutes. Output goes to `src-tauri/target/release/bundle/`.
+Verified in this session: `npm run desktop:build:nsis` produced `src-tauri/target/release/learning-digester.exe` and `src-tauri/target/release/bundle/nsis/Learning Digester_0.1.0_x64-setup.exe` (4.24 MiB). The release exe was launched: window title "Learning Digester", 1456×979, responsive, with the full PDF + sidebar UI rendered (see `docs/screenshots/09-desktop-window.png`). A first build took about 4 minutes (crate download + compile); an incremental rebuild took under a minute. The installer is git-ignored; download it from the repository's Releases page or rebuild it with the command above. Output goes to `src-tauri/target/release/bundle/`.
 
 ## Model keys
 
@@ -103,6 +103,8 @@ npm run smoke -- http://127.0.0.1:4173/
 - settings modal opens with DeepSeek selected
 - 0 page errors, 0 console errors
 
+Desktop: Tauri release build completed, NSIS installer created, and the built exe launched with the expected window and rendered UI (`docs/screenshots/09-desktop-window.png`). Desktop interactions are not yet covered by an automated UI test; the web smoke test exercises the shared UI logic.
+
 ## Repository map
 
 ```text
@@ -154,7 +156,8 @@ docs/
 - The "Explain more" browser call to DeepSeek has not been live-tested (no key was available in this session) and may hit CORS; OpenRouter is the fallback. The Tauri build should proxy model calls through Rust.
 - The learner model is simple accuracy per concept; there is no spaced-repetition scheduler yet.
 - The concept map's edge labels get crowded around the centre; a better layout or click-to-highlight edges would help.
-- Tauri desktop build is scaffolded and configured but not yet compiled in this session.
+- Desktop UI interactions are verified by launch + screenshot, not by an automated WebView test. The Windows build depends on the WebView2 runtime (normally present on Windows 10/11; the installer can bootstrap it).
+- The generated installer lives under `src-tauri/target/` (git-ignored) and as a GitHub Releases asset, not in the source tree.
 
 ## License
 

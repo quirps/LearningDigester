@@ -1,5 +1,27 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, Compass, FileJson, Filter, FolderOpen, Route, Settings, Sparkles, Tag, X } from "lucide-react";
+import {
+  ArrowLeft,
+  Compass,
+  Eye,
+  EyeOff,
+  FileJson,
+  Filter,
+  FolderOpen,
+  Maximize2,
+  Minimize2,
+  PanelLeftClose,
+  PanelLeftOpen,
+  PanelRightClose,
+  PanelRightOpen,
+  RotateCcw,
+  Route,
+  Settings,
+  Sparkles,
+  Tag,
+  X,
+  ZoomIn,
+  ZoomOut,
+} from "lucide-react";
 import type { Digest, LearningPath, QuizQuestion, SideTab } from "./types";
 import { PdfReader } from "./components/PdfReader";
 import { SidePanel } from "./components/SidePanel";
@@ -93,7 +115,38 @@ interface PlaceSnapshot {
 }
 
 const PLACES_KEY = "ld.places.v1";
+const VIEW_PREFS_KEY = "ld.viewprefs.v1";
 const SIDE_TABS: SideTab[] = ["brief", "notes", "coach", "map", "figures", "animate", "recall", "journey"];
+
+interface ViewPrefs {
+  zoom: number;
+  showAnnotations: boolean;
+  readerCollapsed: boolean;
+  sideCollapsed: boolean;
+}
+
+function loadViewPrefs(): ViewPrefs {
+  const fallback: ViewPrefs = {
+    zoom: 1,
+    showAnnotations: true,
+    readerCollapsed: false,
+    sideCollapsed: false,
+  };
+  try {
+    const raw = localStorage.getItem(VIEW_PREFS_KEY);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as Partial<ViewPrefs>;
+    const zoom = typeof parsed.zoom === "number" && Number.isFinite(parsed.zoom) ? parsed.zoom : 1;
+    return {
+      zoom: Math.max(0.5, Math.min(2.2, Math.round(zoom * 100) / 100)),
+      showAnnotations: parsed.showAnnotations !== false,
+      readerCollapsed: Boolean(parsed.readerCollapsed),
+      sideCollapsed: Boolean(parsed.sideCollapsed),
+    };
+  } catch {
+    return fallback;
+  }
+}
 
 function loadStoredPlaces(): Record<string, PlaceSnapshot> {
   try {
@@ -169,6 +222,11 @@ export default function App() {
   const [scrollRestore, setScrollRestore] = useState<number | undefined>(undefined);
   const [focusJump, setFocusJump] = useState<ReaderJump | null>(null);
   const [paneFocus, setPaneFocus] = useState<"reader" | "sidebar">("reader");
+  const [readerZoom, setReaderZoom] = useState(() => loadViewPrefs().zoom);
+  const [showAnnotations, setShowAnnotations] = useState(() => loadViewPrefs().showAnnotations);
+  const [readerCollapsed, setReaderCollapsed] = useState(() => loadViewPrefs().readerCollapsed);
+  const [sideCollapsed, setSideCollapsed] = useState(() => loadViewPrefs().sideCollapsed);
+  const [isFullscreen, setIsFullscreen] = useState(false);
   const liveScrollTopRef = useRef(0);
   const scrollPersistTimerRef = useRef<number | null>(null);
   const placeStoreRef = useRef<Record<string, PlaceSnapshot>>({});
@@ -391,6 +449,110 @@ export default function App() {
     el.setAttribute("content", metaTagText(activeMeta));
     if (digest) document.title = `p. ${activeMeta.page}/${numPages} · ${digest.title} — Learning Digester`;
   }, [activeMeta, digest, numPages]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        VIEW_PREFS_KEY,
+        JSON.stringify({
+          zoom: readerZoom,
+          showAnnotations,
+          readerCollapsed,
+          sideCollapsed,
+        } satisfies ViewPrefs),
+      );
+    } catch {
+      // View preferences are non-critical.
+    }
+  }, [readerZoom, showAnnotations, readerCollapsed, sideCollapsed]);
+
+  function changeZoom(delta: number) {
+    setReaderZoom((prev) => Math.max(0.5, Math.min(2.2, Math.round((prev + delta) * 100) / 100)));
+  }
+
+  function toggleAnnotations() {
+    setShowAnnotations((prev) => !prev);
+  }
+
+  function toggleReaderPane() {
+    if (!readerCollapsed) {
+      setReaderCollapsed(true);
+      setSideCollapsed(false);
+      setPaneFocus("sidebar");
+    } else {
+      setReaderCollapsed(false);
+    }
+  }
+
+  function toggleSidePane() {
+    if (!sideCollapsed) {
+      setSideCollapsed(true);
+      setReaderCollapsed(false);
+      setPaneFocus("reader");
+    } else {
+      setSideCollapsed(false);
+    }
+  }
+
+  async function toggleFullscreen() {
+    const next = !isFullscreen;
+    if (typeof window !== "undefined" && window.__TAURI_INTERNALS__?.invoke) {
+      try {
+        await window.__TAURI_INTERNALS__.invoke("set_fullscreen", { enabled: next });
+        setIsFullscreen(next);
+        return;
+      } catch {
+        // Fall back to browser fullscreen.
+      }
+    }
+    try {
+      if (next) {
+        await document.documentElement.requestFullscreen();
+        setIsFullscreen(true);
+      } else {
+        if (document.fullscreenElement) await document.exitFullscreen();
+        setIsFullscreen(false);
+      }
+    } catch {
+      setNotice("Fullscreen is unavailable in this environment.");
+    }
+  }
+
+  useEffect(() => {
+    const onChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener("fullscreenchange", onChange);
+    return () => document.removeEventListener("fullscreenchange", onChange);
+  }, []);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "F11") {
+        event.preventDefault();
+        void toggleFullscreen();
+        return;
+      }
+      if (event.altKey && event.key.toLowerCase() === "t") {
+        event.preventDefault();
+        toggleAnnotations();
+        return;
+      }
+      if (event.ctrlKey || event.metaKey) {
+        if (event.key === "+" || event.key === "=") {
+          event.preventDefault();
+          changeZoom(0.1);
+        } else if (event.key === "-" || event.key === "_") {
+          event.preventDefault();
+          changeZoom(-0.1);
+        } else if (event.key === "0") {
+          event.preventDefault();
+          setReaderZoom(1);
+        }
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isFullscreen]);
 
   useEffect(() => {
     if (!digest || !activeMeta || !session) return;
@@ -937,6 +1099,33 @@ export default function App() {
           <button
             type="button"
             className="icon-btn"
+            title={isFullscreen ? "Exit fullscreen (F11)" : "Fullscreen (F11)"}
+            aria-label={isFullscreen ? "Exit fullscreen" : "Fullscreen"}
+            onClick={() => void toggleFullscreen()}
+          >
+            {isFullscreen ? <Minimize2 size={17} /> : <Maximize2 size={17} />}
+          </button>
+          <button
+            type="button"
+            className={`icon-btn${readerCollapsed ? " is-on" : ""}`}
+            title={readerCollapsed ? "Show reader pane" : "Collapse reader pane"}
+            aria-label={readerCollapsed ? "Show reader pane" : "Collapse reader pane"}
+            onClick={toggleReaderPane}
+          >
+            {readerCollapsed ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}
+          </button>
+          <button
+            type="button"
+            className={`icon-btn${sideCollapsed ? " is-on" : ""}`}
+            title={sideCollapsed ? "Show side panel" : "Collapse side panel"}
+            aria-label={sideCollapsed ? "Show side panel" : "Collapse side panel"}
+            onClick={toggleSidePane}
+          >
+            {sideCollapsed ? <PanelRightOpen size={17} /> : <PanelRightClose size={17} />}
+          </button>
+          <button
+            type="button"
+            className="icon-btn"
             title="Load a digest JSON"
             aria-label="Load a digest JSON"
             onClick={() => digestInputRef.current?.click()}
@@ -976,7 +1165,7 @@ export default function App() {
         </div>
       )}
 
-      <div className={`workspace focus-${paneFocus}`}>
+      <div className={`workspace focus-${paneFocus}${readerCollapsed ? " is-reader-collapsed" : ""}${sideCollapsed ? " is-side-collapsed" : ""}`}>
         <main className="reader-pane" onClickCapture={() => setPaneFocus("reader")}>
           <div className="reader-toolbar">
             <div className="legend" aria-label="Mark legend">
@@ -988,6 +1177,32 @@ export default function App() {
               ))}
             </div>
             <div className="reader-toolbar-right">
+              <div className="reader-view-controls">
+                <button
+                  type="button"
+                  className={`reader-tool-btn${showAnnotations ? " is-on" : ""}`}
+                  title="Toggle annotations (Alt+T)"
+                  aria-pressed={showAnnotations}
+                  onClick={toggleAnnotations}
+                >
+                  {showAnnotations ? <Eye size={14} /> : <EyeOff size={14} />}
+                  <span>Marks</span>
+                </button>
+                <div className="zoom-controls" role="group" aria-label="PDF zoom">
+                  <button type="button" title="Zoom out (Ctrl+-)" aria-label="Zoom out" onClick={() => changeZoom(-0.1)}>
+                    <ZoomOut size={14} />
+                  </button>
+                  <button type="button" className="zoom-value" title="Reset zoom (Ctrl+0)" onClick={() => setReaderZoom(1)}>
+                    {Math.round(readerZoom * 100)}%
+                  </button>
+                  <button type="button" title="Zoom in (Ctrl++)" aria-label="Zoom in" onClick={() => changeZoom(0.1)}>
+                    <ZoomIn size={14} />
+                  </button>
+                  <button type="button" title="Reset zoom (Ctrl+0)" aria-label="Reset zoom" onClick={() => setReaderZoom(1)}>
+                    <RotateCcw size={13} />
+                  </button>
+                </div>
+              </div>
               {selectedConcept ? (
                 <button type="button" className="filter-pill" onClick={() => handleSelectConcept(null)}>
                   <Filter size={12} />
@@ -995,7 +1210,7 @@ export default function App() {
                   <X size={12} />
                 </button>
               ) : (
-                <span className="reader-hint">Drag a box over any text/chart · Shift+drag selects text · right-click for actions</span>
+                <span className="reader-hint">Drag a box · Shift+drag text · Ctrl +/- zoom · Alt+T marks</span>
               )}
             </div>
           </div>
@@ -1090,7 +1305,8 @@ export default function App() {
               key={`${readerViewKey(readerView)}-${readerNonce}`}
               digest={currentReaderDigest}
               pdfUrl={currentPdfUrl}
-              annotations={readerView.kind === "main" ? digest.annotations : []}
+              annotations={readerView.kind === "main" ? (showAnnotations ? digest.annotations : []) : []}
+              zoom={readerZoom}
               selectedConceptId={readerView.kind === "main" ? selectedConceptId : null}
               activeAnnotationId={readerView.kind === "main" ? activeAnnotationId : null}
               scrollTarget={readerView.kind === "main" ? scrollTarget : null}

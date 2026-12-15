@@ -2,7 +2,8 @@
 
 - **Date:** 2026-12-15
 - **Repo:** https://github.com/quirps/LearningDigester (pushed to `main`)
-- **Installer (latest):** https://github.com/quirps/LearningDigester/releases/tag/v0.1.3 (prerelease; unsigned; SHA-256 `60EFA8A535A313C63CB92116795E1D4D217E9697DBB0C276193EA4FAEC94672B`)
+- **Installer (latest):** https://github.com/quirps/LearningDigester/releases/tag/v0.1.4 (prerelease; unsigned; SHA-256 `39C6818392D4D8B592EBB6BBD072ECF84EDA6C836EACFC8DB92F5998D93AED1B`)
+- **Installer (v0.1.3):** https://github.com/quirps/LearningDigester/releases/tag/v0.1.3 (prerelease; unsigned; SHA-256 `60EFA8A535A313C63CB92116795E1D4D217E9697DBB0C276193EA4FAEC94672B`)
 - **Installer (v0.1.2):** https://github.com/quirps/LearningDigester/releases/tag/v0.1.2 (prerelease; unsigned; SHA-256 `48B2B6BF57EF9DAA617F1DFE1BCACF91A71517BC5E32499693198CA04C1D61BF`)
 - **Installer (v0.1.1):** https://github.com/quirps/LearningDigester/releases/tag/v0.1.1 (prerelease; unsigned; SHA-256 `40E376D20E08316104E0C02C81266FA7B0AD0FFF843565F7504C255B5780E3B0`)
 - **Installer (initial scaffold):** https://github.com/quirps/LearningDigester/releases/tag/v0.1.0 (prerelease; unsigned; SHA-256 `93069ba808d6d912480206ec454a0df6c39a7eb6da585c996316529ab6e24565`)
@@ -14,6 +15,17 @@
   - API + local models eventually; **DeepSeek is the initial default**, OpenRouter is the fallback. No keys were present in the session environment or stored in the repo.
   - Pilot source: original *Attention Is All You Need* PDF (arXiv:1706.03762), then iterate.
   - License: MIT. Push directly to `main`.
+
+## Follow-up session — reader view controls: zoom, annotations, fullscreen, collapse panes (2026-12-15 v0.1.4)
+
+### Implemented and verified
+
+- **PDF zoom:** `Ctrl +` / `Ctrl -` adjust 10% steps (0.5×–2.2×), `Ctrl 0` resets to 100%; toolbar shows `ZoomOut / percent / ZoomIn / Reset`. Zoom uses CSS zoom on `.pages` with scroll-anchor preservation; box selection/hover coordinates are scale-corrected via `clientToPage` in `PdfReader.tsx` (verified 120% zoom box 450×150 pointer -> 375×125 page region). Zoom persists in `ld.viewprefs.v1`.
+- **Fullscreen:** topbar button + `F11`. Desktop calls new Rust command `set_fullscreen` on the Tauri window; browser falls back to `requestFullscreen` / `exitFullscreen`. Verified `set_fullscreen` true/false in desktop smoke.
+- **Annotation toggle:** `Alt+T` or toolbar `Marks` (Eye/EyeOff) hides/shows canonical highlights without affecting localized box/click context. Verified 69 -> 0 -> 69 marks on the pilot paper; persisted in `ld.viewprefs.v1`.
+- **Collapse either pane:** topbar buttons collapse/restore reader pane (`PanelLeftClose/Open`) or side panel (`PanelRightClose/Open`); collapsing one expands the other to full width (verified 1440px) and never hides both. Persisted in `ld.viewprefs.v1`.
+- **Build/version:** bumped to `0.1.4`; desktop `learning-digester.exe` SHA-256 `07EC248A5E3E0CEDFBA1715E4137C158F5550A4CDFA2E55D6E8D4889F7C100DC`; NSIS installer 7,722,970 bytes SHA-256 `39C6818392D4D8B592EBB6BBD072ECF84EDA6C836EACFC8DB92F5998D93AED1B`.
+- **Verification passed:** `npm run build`; `npm run smoke -- http://127.0.0.1:4173/`; `npm run smoke:interactive -- http://127.0.0.1:4173/` (zoom 120%/reset 100%, annotations 69/0/69, collapse side/reader full-width, plus all prior tree/source/box/persistence checks); `npm run smoke:desktop -- 9222` (Tauri fullscreen command ok, plus live LLM, tree, pane focus, source deep link).
 
 ## Follow-up session — majority pane focus, deeper tree, drag-box highlighting, zero-friction place saving (2026-12-15 v0.1.3)
 

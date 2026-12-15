@@ -52,6 +52,51 @@ try {
     headMeta: document.querySelector('meta[name="ld-current-text"]')?.getAttribute("content") ?? "",
   }));
 
+  // Zoom shortcuts, annotation toggle, and collapsing either pane.
+  await page.keyboard.press("Control++");
+  await page.keyboard.press("Control++");
+  const zoomInLabel = await page.locator(".zoom-value").innerText();
+  await page.keyboard.press("Control+0");
+  const zoomResetLabel = await page.locator(".zoom-value").innerText();
+  const hlVisibleBefore = await page.locator(".hl").count();
+  await page.keyboard.press("Alt+t");
+  await page.waitForTimeout(200);
+  const hlVisibleOff = await page.locator(".hl").count();
+  await page.keyboard.press("Alt+t");
+  await page.waitForTimeout(200);
+  const hlVisibleBack = await page.locator(".hl").count();
+  await page.locator('button[aria-label="Collapse side panel"]').click();
+  await page.waitForTimeout(300);
+  const sideCollapsedDisplay = await page.locator(".side-pane").evaluate((el) => getComputedStyle(el).display);
+  const readerWhileSideCollapsed = await page.locator(".reader-pane").boundingBox();
+  await page.locator('button[aria-label="Show side panel"]').click();
+  await page.waitForTimeout(250);
+  await page.locator('button[aria-label="Collapse reader pane"]').click();
+  await page.waitForTimeout(300);
+  const readerCollapsedDisplay = await page.locator(".reader-pane").evaluate((el) => getComputedStyle(el).display);
+  const sideWhileReaderCollapsed = await page.locator(".side-pane").boundingBox();
+  await page.locator('button[aria-label="Show reader pane"]').click();
+  await page.waitForTimeout(250);
+  report.steps.viewControls = {
+    zoomInLabel,
+    zoomResetLabel,
+    annotations: [hlVisibleBefore, hlVisibleOff, hlVisibleBack],
+    sideCollapsedDisplay,
+    readerWhileSideCollapsed: Math.round(readerWhileSideCollapsed?.width ?? 0),
+    readerCollapsedDisplay,
+    sideWhileReaderCollapsed: Math.round(sideWhileReaderCollapsed?.width ?? 0),
+  };
+  if (zoomInLabel !== "120%" || zoomResetLabel !== "100%") throw new Error("Ctrl +/- zoom shortcuts failed.");
+  if (!(hlVisibleBefore > 0 && hlVisibleOff === 0 && hlVisibleBack === hlVisibleBefore)) {
+    throw new Error("Alt+T annotation toggle failed.");
+  }
+  if (sideCollapsedDisplay !== "none" || readerWhileSideCollapsed.width < 1000) {
+    throw new Error("Collapsing the side panel did not expand the reader.");
+  }
+  if (readerCollapsedDisplay !== "none" || sideWhileReaderCollapsed.width < 1000) {
+    throw new Error("Collapsing the reader did not expand the side panel.");
+  }
+
   // Drag-box selection (works for text, diagrams, charts) gathers localized context.
   const pageSurface = page.locator('.pdf-page[data-page="1"] .page-surface');
   await pageSurface.scrollIntoViewIfNeeded();

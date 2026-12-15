@@ -177,6 +177,13 @@ fn resolve_key(provider: &str, supplied: Option<&str>) -> Result<String, String>
 }
 
 #[tauri::command]
+fn set_fullscreen(window: tauri::WebviewWindow, enabled: bool) -> Result<(), String> {
+    window
+        .set_fullscreen(enabled)
+        .map_err(|e| format!("Could not change fullscreen state: {e}"))
+}
+
+#[tauri::command]
 fn provider_key_status() -> ProviderKeyStatus {
     ProviderKeyStatus {
         deepseek: load_env_key("DEEPSEEK_API_KEY").is_some(),
@@ -270,7 +277,12 @@ async fn chat_completion(request: CompletionRequest) -> Result<String, String> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![chat_completion, provider_key_status, download_source])
+        .invoke_handler(tauri::generate_handler![
+            chat_completion,
+            provider_key_status,
+            download_source,
+            set_fullscreen
+        ])
         .setup(|app| {
             if cfg!(debug_assertions) {
                 app.handle().plugin(

@@ -12,13 +12,14 @@
       "metaTag": "p. 1 · Attention Is All You Need · CLAIM · The whole paper in one sentence · attention+encoder-decoder · \"We propose a new simple network architecture, the Transformer, based solely on attention mechanisms, dispensi…\"",
       "textSpans": 2490
     },
+    "desktopFullscreen": "ok",
     "contextMenu": {
       "items": 13,
       "head": "Attention Is All You Need"
     },
     "desktopCoach": {
-      "answerChars": 1021,
-      "preview": "The highlighted text is just the paper's **title**, \"Attention Is All You Need.\" It's a deliberate pun: the authors argue that *attention* — a mechanism that le"
+      "answerChars": 1042,
+      "preview": "The highlighted text is just the paper's title: **\"Attention Is All You Need.\"** It's a deliberate pun — the authors are claiming that *attention alone* is suff"
     },
     "desktopFeedback": {
       "feedbackEvents": 1,

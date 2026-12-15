@@ -36,6 +36,18 @@ try {
     textSpans: document.querySelectorAll(".text-layer span").length,
   }));
   if (!report.steps.runtime.hasTauriInvoke) throw new Error("Tauri invoke bridge is not available.");
+  report.steps.desktopFullscreen = await page.evaluate(async () => {
+    try {
+      await window.__TAURI_INTERNALS__.invoke("set_fullscreen", { enabled: true });
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      await window.__TAURI_INTERNALS__.invoke("set_fullscreen", { enabled: false });
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      return "ok";
+    } catch (error) {
+      return String(error);
+    }
+  });
+  if (report.steps.desktopFullscreen !== "ok") throw new Error(`Desktop fullscreen command failed: ${report.steps.desktopFullscreen}`);
 
   const target = await page.evaluate(() => {
     const spans = [...document.querySelectorAll('.pdf-page[data-page="1"] .text-layer span')];

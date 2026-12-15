@@ -7,6 +7,19 @@
       "metaBarText": "p. 1 · Attention Is All You Need · CLAIM · The whole paper in one sentence · attention+encoder-decoder · \"We propose a new simple network architecture, the Transformer, based solely on attention mechanisms, dispensi…\"",
       "headMeta": "p. 1 · Attention Is All You Need · CLAIM · The whole paper in one sentence · attention+encoder-decoder · \"We propose a new simple network architecture, the Transformer, based solely on attention mechanisms, dispensi…\""
     },
+    "viewControls": {
+      "zoomInLabel": "120%",
+      "zoomResetLabel": "100%",
+      "annotations": [
+        69,
+        0,
+        69
+      ],
+      "sideCollapsedDisplay": "none",
+      "readerWhileSideCollapsed": 1440,
+      "readerCollapsedDisplay": "none",
+      "sideWhileReaderCollapsed": 1440
+    },
     "boxSelection": {
       "box": 1,
       "actions": 1,
@@ -15,8 +28,8 @@
     },
     "selection": {
       "text": "Attention Is All You Need",
-      "x": 509.125,
-      "y": 409.203125
+      "x": 507.125,
+      "y": 414.203125
     },
     "contextMenu": {
       "items": 13,
@@ -25,9 +38,9 @@
     },
     "liveCoach": {
       "turns": 2,
-      "answerChars": 1100,
+      "answerChars": 1266,
       "metaShown": "p. 1 · Attention Is All You Need · \"Attention Is All You Need\"",
-      "answerPreview": "The highlighted text is just the paper's title: **\"Attention Is All You Need.\"** It's a deliberate pun on the Beatles song \"All You Need Is Love.\"\n\nIn plain lan"
+      "answerPreview": "The highlighted phrase is just the paper's title — \"Attention Is All You Need\" — and it's a deliberate pun on the Beatles song \"All You Need Is Love.\" The title"
     },
     "feedback": {
       "adaptNote": "Saved to memory. The coach will match this depth and raise the challenge next.",
@@ -106,11 +119,11 @@
     },
     "aiReflection": {
       "rows": 3,
-      "preview": "**Reflection** You're off to a strong start: the concept-map bridge clearly worked for attention, and you confirmed that plain-language framing at this level of"
+      "preview": "Your learning is off to a strong start — the concept-map bridge clearly worked for attention, and you've confirmed that plain-language explanations at this leve"
     },
     "aiPath": {
-      "treeId": "path-mxpam4qk",
-      "sourceCounts": 0,
+      "treeId": "path-mxpb2ttt",
+      "sourceCounts": 3,
       "nodes": 11,
       "target": "Self-attention"
     },
@@ -120,10 +133,10 @@
       "restoredTab": "Journey"
     },
     "paperQuiz": {
-      "question": "According to the paper, what is the main problem with recurrent models that the Transformer is designed to solve?",
+      "question": "According to the paper's thesis, what is the central architectural claim of the Transformer?",
       "difficulty": "EASY",
       "explanationShown": 1,
-      "pointsAfter": 46
+      "pointsAfter": 47
     }
   },
   "consoleErrors": [],

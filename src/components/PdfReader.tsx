@@ -173,11 +173,21 @@ function PdfPage({
     setHover({ annotation, left, top });
   };
 
+  function clientToPage(clientX: number, clientY: number): { x: number; y: number } {
+    const rect = surfaceRef.current?.getBoundingClientRect();
+    const scaleX = rect && size.width ? rect.width / size.width : 1;
+    const scaleY = rect && size.height ? rect.height / size.height : 1;
+    return {
+      x: (clientX - (rect?.left ?? 0)) / (scaleX || 1),
+      y: (clientY - (rect?.top ?? 0)) / (scaleY || 1),
+    };
+  }
+
   function buildMetaAt(clientX: number, clientY: number, boxOverride?: { x: number; y: number; w: number; h: number }): CurrentTextMeta {
     const surface = surfaceRef.current;
-    const box = surface?.getBoundingClientRect();
-    const x = box ? clientX - box.left : 0;
-    const y = box ? clientY - box.top : 0;
+    const point = clientToPage(clientX, clientY);
+    const x = point.x;
+    const y = point.y;
 
     let selection = "";
     const sel = window.getSelection();
@@ -258,11 +268,7 @@ function PdfPage({
   }
 
   function localPoint(event: React.PointerEvent): { x: number; y: number } {
-    const rect = surfaceRef.current?.getBoundingClientRect();
-    return {
-      x: event.clientX - (rect?.left ?? 0),
-      y: event.clientY - (rect?.top ?? 0),
-    };
+    return clientToPage(event.clientX, event.clientY);
   }
 
   function handlePointerDown(event: React.PointerEvent<HTMLDivElement>) {
@@ -343,10 +349,9 @@ function PdfPage({
 
   function handleContextMenu(event: React.MouseEvent) {
     event.preventDefault();
-    const surface = surfaceRef.current;
-    const rect = surface?.getBoundingClientRect();
-    const localX = event.clientX - (rect?.left ?? 0);
-    const localY = event.clientY - (rect?.top ?? 0);
+    const local = clientToPage(event.clientX, event.clientY);
+    const localX = local.x;
+    const localY = local.y;
     const insideBox =
       boxSelect &&
       localX >= boxSelect.x &&
@@ -533,6 +538,7 @@ export interface PdfReaderProps {
   focusQuote?: string;
   focusPage?: number;
   focusLabel?: string;
+  zoom?: number;
   onSelectAnnotation: (id: string) => void;
   onVisiblePage: (page: number) => void;
   onNumPages?: (pages: number) => void;
@@ -569,6 +575,7 @@ export function PdfReader({
   focusQuote,
   focusPage,
   focusLabel,
+  zoom = 1,
   onSelectAnnotation,
   onVisiblePage,
   onNumPages,
@@ -578,6 +585,7 @@ export function PdfReader({
 }: PdfReaderProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const scrolledInitial = useRef(false);
+  const prevZoomRef = useRef(zoom);
   const menuRef = useRef<HTMLDivElement>(null);
   const onScrollRef = useRef(onScrollPosition);
   useEffect(() => {
@@ -716,6 +724,20 @@ export function PdfReader({
   useEffect(() => {
     const root = scrollRef.current;
     if (!root) return;
+    const prev = prevZoomRef.current;
+    prevZoomRef.current = zoom;
+    if (prev !== zoom && prev > 0) {
+      const ratio = zoom / prev;
+      const oldTop = root.scrollTop;
+      window.requestAnimationFrame(() => {
+        if (scrollRef.current) scrollRef.current.scrollTop = oldTop * ratio;
+      });
+    }
+  }, [zoom]);
+
+  useEffect(() => {
+    const root = scrollRef.current;
+    if (!root) return;
     let last = 0;
     const onScroll = () => {
       const now = performance.now();
@@ -832,7 +854,7 @@ export function PdfReader({
           </div>
         )}
         {pdf && (
-          <div className="pages">
+          <div className="pages" style={{ zoom } as React.CSSProperties}>
             {Array.from({ length: numPages }, (_, i) => (
               <PdfPage
                 key={i + 1}

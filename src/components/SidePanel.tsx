@@ -68,6 +68,7 @@ interface SidePanelProps {
   onOpenSource: (source: SourceLink, jump?: { page?: number; quote?: string; label?: string }) => void;
   onCompleteNode: (info: { treeId: string; nodeId: string; label: string; points: number }) => void;
   onQuizResult: (info: { key: string; difficulty: string; correct: boolean; points: number }) => void;
+  onActivate?: () => void;
 }
 
 const TABS: { id: SideTab; label: string; icon: typeof BookOpen }[] = [
@@ -117,6 +118,7 @@ export function SidePanel({
   onOpenSource,
   onCompleteNode,
   onQuizResult,
+  onActivate,
 }: SidePanelProps) {
   const [askQuestion, setAskQuestion] = useState("");
   const [ask, setAsk] = useState<AskState | null>(null);
@@ -199,7 +201,7 @@ export function SidePanel({
   const askMatches = activeAnnotation && ask?.forId === activeAnnotation.id ? ask : null;
 
   return (
-    <aside className="side-pane" aria-label="Digest workspace">
+    <aside className="side-pane" aria-label="Digest workspace" onClickCapture={onActivate}>
       <nav className="side-tabs" role="tablist" aria-label="Digest views">
         {TABS.map(({ id, label, icon: Icon }) => (
           <button

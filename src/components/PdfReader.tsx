@@ -18,6 +18,7 @@ import {
   Sparkles,
   Tag,
   Wand2,
+  X,
 } from "lucide-react";
 import type { Annotation, Digest } from "../types";
 import { computeHighlightRects, type HighlightRect } from "../lib/anchors";
@@ -74,6 +75,7 @@ interface PdfPageProps {
   onSelectAnnotation: (id: string) => void;
   onMetaChange: (meta: CurrentTextMeta) => void;
   onPageContextMenu: (meta: CurrentTextMeta, x: number, y: number) => void;
+  onContextAction: (action: string, meta: CurrentTextMeta) => void;
 }
 
 function PdfPage({
@@ -87,9 +89,24 @@ function PdfPage({
   onSelectAnnotation,
   onMetaChange,
   onPageContextMenu,
+  onContextAction,
 }: PdfPageProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const surfaceRef = useRef<HTMLDivElement>(null);
+  const boxDragRef = useRef<{
+    startX: number;
+    startY: number;
+    pointerId: number;
+    moved: boolean;
+  } | null>(null);
+  const [boxSelect, setBoxSelect] = useState<{
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+    meta: CurrentTextMeta;
+  } | null>(null);
+  const [pointPin, setPointPin] = useState<{ x: number; y: number } | null>(null);
   const [size, setSize] = useState<{ width: number; height: number }>({
     width: PAGE_CSS_WIDTH,
     height: Math.round(PAGE_CSS_WIDTH * 1.294),
@@ -156,7 +173,7 @@ function PdfPage({
     setHover({ annotation, left, top });
   };
 
-  function buildMetaAt(clientX: number, clientY: number): CurrentTextMeta {
+  function buildMetaAt(clientX: number, clientY: number, boxOverride?: { x: number; y: number; w: number; h: number }): CurrentTextMeta {
     const surface = surfaceRef.current;
     const box = surface?.getBoundingClientRect();
     const x = box ? clientX - box.left : 0;
@@ -199,11 +216,30 @@ function PdfPage({
     if (nearestAnnDistance > 54) nearestAnnotation = null;
 
     let center = nearestRun ? nearestRun.start : 0;
+    let boxText = "";
+    if (boxOverride) {
+      const intersecting = layout.runs.filter(
+        (run) =>
+          run.left < boxOverride.x + boxOverride.w &&
+          run.left + run.width > boxOverride.x &&
+          run.top < boxOverride.y + boxOverride.h &&
+          run.top + run.fontSize * 1.2 > boxOverride.y,
+      );
+      boxText = intersecting
+        .map((run) => run.str)
+        .join(" ")
+        .replace(/\s+/g, " ")
+        .trim();
+      const firstRun = intersecting[0] ?? nearestRun;
+      if (firstRun) center = firstRun.start;
+    }
     if (selection) {
       const idx = layout.text.indexOf(selection);
       if (idx >= 0) center = idx;
     }
-    const nearbyText = layout.text.slice(Math.max(0, center - 650), Math.min(layout.text.length, center + 950)).trim();
+    const nearbyText = layout.text
+      .slice(Math.max(0, center - 650), Math.min(layout.text.length, center + 950))
+      .trim();
 
     return {
       documentId: digest.id,
@@ -213,22 +249,118 @@ function PdfPage({
       annotationTitle: nearestAnnotation?.title,
       annotationKind: nearestAnnotation?.kind,
       conceptIds: nearestAnnotation?.concepts ?? [],
-      selection: selection || nearestAnnotation?.anchor || "",
+      selection: boxOverride ? boxText : selection || nearestAnnotation?.anchor || "",
       nearbyText: nearbyText || nearestAnnotation?.anchor || digest.thesis,
-      source: selection ? "selection" : "cursor",
+      source: boxOverride ? "box" : selection ? "selection" : "cursor",
+      box: boxOverride,
+      point: boxOverride ? undefined : { x, y },
     };
+  }
+
+  function localPoint(event: React.PointerEvent): { x: number; y: number } {
+    const rect = surfaceRef.current?.getBoundingClientRect();
+    return {
+      x: event.clientX - (rect?.left ?? 0),
+      y: event.clientY - (rect?.top ?? 0),
+    };
+  }
+
+  function handlePointerDown(event: React.PointerEvent<HTMLDivElement>) {
+    if (event.button !== 0 || event.shiftKey) return;
+    const target = event.target as HTMLElement;
+    if (target.closest(".hl") || target.closest("button") || target.closest(".box-actions")) return;
+    if (!layout.runs.length) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const point = localPoint(event);
+    (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+    boxDragRef.current = {
+      startX: point.x,
+      startY: point.y,
+      pointerId: event.pointerId,
+      moved: false,
+    };
+    setBoxSelect(null);
+    setPointPin(null);
+  }
+
+  function handlePointerMove(event: React.PointerEvent<HTMLDivElement>) {
+    const drag = boxDragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    const point = localPoint(event);
+    const dx = point.x - drag.startX;
+    const dy = point.y - drag.startY;
+    if (!drag.moved && Math.hypot(dx, dy) < 5) return;
+    drag.moved = true;
+    const rect = {
+      x: Math.max(0, Math.min(drag.startX, point.x)),
+      y: Math.max(0, Math.min(drag.startY, point.y)),
+      w: Math.min(size.width, Math.abs(dx)),
+      h: Math.min(size.height, Math.abs(dy)),
+    };
+    const meta = buildMetaAt(event.clientX, event.clientY, rect);
+    setBoxSelect({ ...rect, meta });
+  }
+
+  function handlePointerUp(event: React.PointerEvent<HTMLDivElement>) {
+    const drag = boxDragRef.current;
+    if (!drag || drag.pointerId !== event.pointerId) return;
+    boxDragRef.current = null;
+    try {
+      (event.currentTarget as HTMLElement).releasePointerCapture(event.pointerId);
+    } catch {
+      // ignore
+    }
+    const point = localPoint(event);
+    if (drag.moved) {
+      const dx = point.x - drag.startX;
+      const dy = point.y - drag.startY;
+      const rect = {
+        x: Math.max(0, Math.min(drag.startX, point.x)),
+        y: Math.max(0, Math.min(drag.startY, point.y)),
+        w: Math.min(size.width, Math.abs(dx)),
+        h: Math.min(size.height, Math.abs(dy)),
+      };
+      if (rect.w > 5 && rect.h > 5) {
+        const meta = buildMetaAt(event.clientX, event.clientY, rect);
+        setBoxSelect({ ...rect, meta });
+        setPointPin(null);
+        onMetaChange(meta);
+        return;
+      }
+    }
+    setBoxSelect(null);
+    setPointPin({ x: point.x, y: point.y });
+    const meta = buildMetaAt(event.clientX, event.clientY);
+    onMetaChange(meta);
   }
 
   function handleActivity(event: React.MouseEvent) {
     if (!layout.runs.length) return;
+    if (!event.shiftKey) return;
     onMetaChange(buildMetaAt(event.clientX, event.clientY));
   }
 
   function handleContextMenu(event: React.MouseEvent) {
     event.preventDefault();
-    const meta = buildMetaAt(event.clientX, event.clientY);
+    const surface = surfaceRef.current;
+    const rect = surface?.getBoundingClientRect();
+    const localX = event.clientX - (rect?.left ?? 0);
+    const localY = event.clientY - (rect?.top ?? 0);
+    const insideBox =
+      boxSelect &&
+      localX >= boxSelect.x &&
+      localX <= boxSelect.x + boxSelect.w &&
+      localY >= boxSelect.y &&
+      localY <= boxSelect.y + boxSelect.h;
+    const meta = insideBox ? boxSelect.meta : buildMetaAt(event.clientX, event.clientY);
     onMetaChange(meta);
     onPageContextMenu(meta, event.clientX, event.clientY);
+  }
+
+  function clearSelectionBox() {
+    setBoxSelect(null);
+    setPointPin(null);
   }
 
   return (
@@ -241,6 +373,12 @@ function PdfPage({
         ref={surfaceRef}
         className="page-surface"
         style={{ width: size.width, height: size.height }}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={() => {
+          boxDragRef.current = null;
+        }}
         onMouseUp={handleActivity}
         onContextMenu={handleContextMenu}
       >
@@ -293,6 +431,48 @@ function PdfPage({
             );
           })}
         </div>
+        {boxSelect && (
+          <>
+            <div
+              className="box-selection"
+              style={{ left: boxSelect.x, top: boxSelect.y, width: boxSelect.w, height: boxSelect.h }}
+            />
+            <div
+              className="box-actions"
+              style={{
+                left: Math.max(4, Math.min(size.width - 278, boxSelect.x)),
+                top: Math.min(size.height - 40, boxSelect.y + boxSelect.h + 6),
+              }}
+              onPointerDown={(event) => event.stopPropagation()}
+            >
+              <button
+                type="button"
+                className="box-action-btn box-action-primary"
+                onClick={() => onContextAction("ask", boxSelect.meta)}
+              >
+                <Sparkles size={12} /> Ask
+              </button>
+              <button type="button" className="box-action-btn" onClick={() => onContextAction("explain", boxSelect.meta)}>
+                Explain
+              </button>
+              <button type="button" className="box-action-btn" onClick={() => onContextAction("example", boxSelect.meta)}>
+                Example
+              </button>
+              <button type="button" className="box-action-btn" onClick={() => onContextAction("prereq", boxSelect.meta)}>
+                Prereqs
+              </button>
+              <button type="button" className="box-action-btn" onClick={() => onContextAction("note", boxSelect.meta)}>
+                Save
+              </button>
+              <button type="button" className="box-action-close" aria-label="Clear selection box" onClick={clearSelectionBox}>
+                <X size={12} />
+              </button>
+            </div>
+          </>
+        )}
+        {pointPin && (
+          <div className="point-pin" style={{ left: pointPin.x, top: pointPin.y }} aria-hidden="true" />
+        )}
       </div>
 
       {hover && (
@@ -358,6 +538,7 @@ export interface PdfReaderProps {
   onNumPages?: (pages: number) => void;
   onMetaChange: (meta: CurrentTextMeta) => void;
   onContextAction: (action: string, meta: CurrentTextMeta) => void;
+  onScrollPosition?: (scrollTop: number) => void;
 }
 
 const CONTEXT_ITEMS: ContextMenuItem[] = [
@@ -393,10 +574,15 @@ export function PdfReader({
   onNumPages,
   onMetaChange,
   onContextAction,
+  onScrollPosition,
 }: PdfReaderProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const scrolledInitial = useRef(false);
   const menuRef = useRef<HTMLDivElement>(null);
+  const onScrollRef = useRef(onScrollPosition);
+  useEffect(() => {
+    onScrollRef.current = onScrollPosition;
+  }, [onScrollPosition]);
   const [pdf, setPdf] = useState<PDFDocumentProxy | null>(null);
   const [numPages, setNumPages] = useState(0);
   const [error, setError] = useState("");
@@ -451,6 +637,14 @@ export function PdfReader({
 
   useEffect(() => {
     if (!pdf || !numPages || scrolledInitial.current) return;
+    const applyInstantScroll = (top: number) => {
+      const root = scrollRef.current;
+      if (!root) return;
+      const prev = root.style.scrollBehavior;
+      root.style.scrollBehavior = "auto";
+      root.scrollTop = top;
+      root.style.scrollBehavior = prev;
+    };
     if (restoreScrollTop && restoreScrollTop > 0) {
       scrolledInitial.current = true;
       let stopped = false;
@@ -458,13 +652,13 @@ export function PdfReader({
         const root = scrollRef.current;
         if (!root || stopped) return;
         if (root.querySelectorAll(".page-placeholder").length === 0) {
-          root.scrollTop = restoreScrollTop;
+          applyInstantScroll(restoreScrollTop);
           stopped = true;
           window.clearInterval(interval);
         }
-      }, 100);
+      }, 80);
       const fallback = window.setTimeout(() => {
-        if (!stopped && scrollRef.current) scrollRef.current.scrollTop = restoreScrollTop;
+        if (!stopped) applyInstantScroll(restoreScrollTop);
         stopped = true;
         window.clearInterval(interval);
       }, 2400);
@@ -477,17 +671,30 @@ export function PdfReader({
     if (initialPage <= 1) return;
     scrolledInitial.current = true;
     const handle = window.setTimeout(() => {
-      scrollRef.current?.querySelector(`#page-${initialPage}`)?.scrollIntoView({ block: "start" });
-    }, 180);
+      const root = scrollRef.current;
+      const target = root?.querySelector(`#page-${initialPage}`);
+      if (root && target) {
+        const prev = root.style.scrollBehavior;
+        root.style.scrollBehavior = "auto";
+        target.scrollIntoView({ block: "start" });
+        root.style.scrollBehavior = prev;
+      }
+    }, 120);
     return () => window.clearTimeout(handle);
   }, [pdf, numPages, initialPage, restoreScrollTop]);
 
   useEffect(() => {
     if (!pdf || !numPages || !focusQuote) return;
     const handle = window.setTimeout(() => {
-      const el = scrollRef.current?.querySelector('[data-ann="__focus-link"]');
-      el?.scrollIntoView({ behavior: "smooth", block: "center" });
-    }, 850);
+      const root = scrollRef.current;
+      const el = root?.querySelector('[data-ann="__focus-link"]');
+      if (root && el) {
+        const prev = root.style.scrollBehavior;
+        root.style.scrollBehavior = "auto";
+        el.scrollIntoView({ block: "center" });
+        root.style.scrollBehavior = prev;
+      }
+    }, 750);
     return () => window.clearTimeout(handle);
   }, [pdf, numPages, focusQuote, focusPage]);
 
@@ -495,10 +702,30 @@ export function PdfReader({
     if (!scrollTarget) return;
     const handle = window.setTimeout(() => {
       const el = document.querySelector(`[data-ann="${CSS.escape(scrollTarget.id)}"]`);
-      el?.scrollIntoView({ behavior: "smooth", block: "center" });
+      const root = scrollRef.current;
+      if (el && root) {
+        const prev = root.style.scrollBehavior;
+        root.style.scrollBehavior = "auto";
+        el.scrollIntoView({ block: "center" });
+        root.style.scrollBehavior = prev;
+      }
     }, 60);
     return () => window.clearTimeout(handle);
   }, [scrollTarget]);
+
+  useEffect(() => {
+    const root = scrollRef.current;
+    if (!root) return;
+    let last = 0;
+    const onScroll = () => {
+      const now = performance.now();
+      if (now - last < 120) return;
+      last = now;
+      onScrollRef.current?.(root.scrollTop);
+    };
+    root.addEventListener("scroll", onScroll, { passive: true });
+    return () => root.removeEventListener("scroll", onScroll);
+  }, []);
 
   useEffect(() => {
     if (!pdf || !numPages) return;
@@ -619,6 +846,7 @@ export function PdfReader({
                 onSelectAnnotation={onSelectAnnotation}
                 onMetaChange={onMetaChange}
                 onPageContextMenu={(meta, x, y) => setMenu({ meta, x, y })}
+                onContextAction={onContextAction}
               />
             ))}
             <footer className="reader-end">

@@ -11,7 +11,7 @@ import {
   Save,
   Sparkles,
 } from "lucide-react";
-import type { Digest, LearningPath } from "../types";
+import type { Digest, LearningPath, PathDifficulty } from "../types";
 import type { CurrentTextMeta } from "../lib/context";
 import { metaTagText } from "../lib/context";
 import {
@@ -132,13 +132,17 @@ export function JourneyPanel({
   const path = expandedPath ?? savedPath;
 
   const localFallbackPath: LearningPath = useMemo(() => {
-    const steps = localPrereqs.chain.map((item, index) => ({
+    const steps = localPrereqs.chain.map((item) => ({
       title: `Bridge: ${item.label}`,
       goal: `Make ${item.label} usable before returning to ${localPrereqs.target?.label ?? targetLabel}.`,
       activity: `Open the marks tagged ${item.label} (${item.state}) and explain the idea in one sentence without jargon.`,
       proof: `You can answer one recall check on ${item.label} without reopening the note.`,
       concept: item.label,
       assistance: "Right-click the passage and use Explain simply or Example, then mark whether it helped.",
+      quickDigest: `Skim only the part of ${item.label} that explains ${item.edge}. You do not need a full read-through.`,
+      connection: `${item.label} supports ${localPrereqs.target?.label ?? targetLabel} through "${item.edge}".`,
+      difficulty: (item.state === "shaky" ? "hard" : item.state === "learning" ? "medium" : "easy") as PathDifficulty,
+      estimatedMinutes: item.state === "unseen" ? 4 : 2,
     }));
     const targetStep = {
       title: `Re-read the target: ${targetLabel}`,
@@ -147,6 +151,10 @@ export function JourneyPanel({
       proof: "Ask the coach a 'why' question and confirm the answer matches your explanation.",
       concept: localPrereqs.target?.label,
       assistance: "Use Role in argument and then Quiz me.",
+      quickDigest: "Use the tree as a quick map: revisit only the passages tied to your focal concept.",
+      connection: "This is the destination node; its children are the prerequisites to digest first.",
+      difficulty: "medium" as const,
+      estimatedMinutes: 3,
     };
     return {
       id: `local-${digest.id}-${localPrereqs.target?.id ?? "page"}`,
@@ -168,6 +176,10 @@ export function JourneyPanel({
           bridge: `Treat ${item.label} as a stepping stone: learn its plain-language purpose first, then its exact wording in this paper.`,
           firstStep: `Read the margin marks tagged ${item.label} and ask the coach for one concrete example.`,
           checkQuestion: `In one sentence, how does ${item.label} support ${localPrereqs.target?.label ?? targetLabel}?`,
+          quickDigest: `You only need enough of ${item.label} to see how it connects through ${item.edge}; skim for the intuition, not every detail.`,
+          connection: `It connects to ${localPrereqs.target?.label ?? targetLabel} via "${item.edge}".`,
+          difficulty: (item.state === "shaky" ? "hard" : "medium") as PathDifficulty,
+          estimatedMinutes: item.state === "shaky" ? 5 : 3,
         })),
       steps: [...steps, targetStep],
       source: "local",

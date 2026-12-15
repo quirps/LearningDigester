@@ -4049,3 +4049,285 @@ textarea:focus-visible,
   gap: 6px;
   font-size: 10.5px;
 }
+
+/* ---------- Pane focus: click reader or side panel to give it majority space ---------- */
+
+.workspace {
+  transition: grid-template-columns 0.22s ease;
+}
+
+.workspace.focus-reader {
+  grid-template-columns: minmax(0, 1.55fr) minmax(360px, 0.65fr);
+}
+
+.workspace.focus-sidebar {
+  grid-template-columns: minmax(0, 0.75fr) minmax(320px, 1.25fr);
+}
+
+.workspace.focus-sidebar .side-pane {
+  border-left: 2px solid var(--line-strong);
+}
+
+.workspace.focus-sidebar .side-body {
+  padding: 18px 24px 54px;
+}
+
+.workspace.focus-sidebar .tree-viewport {
+  height: min(64vh, 720px);
+  min-height: 420px;
+}
+
+.workspace.focus-reader .tree-viewport {
+  height: 350px;
+}
+
+.workspace.focus-sidebar .tree-focus {
+  padding: 14px;
+}
+
+.workspace.focus-sidebar .tree-node-label {
+  font-size: 12.5px;
+}
+
+/* ---------- Drag-box selection + click point context ---------- */
+
+.page-surface {
+  cursor: crosshair;
+}
+
+.box-selection {
+  position: absolute;
+  z-index: 8;
+  border: 2px dashed #2563eb;
+  background: rgba(37, 99, 235, 0.12);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.65) inset;
+  border-radius: 4px;
+  pointer-events: none;
+}
+
+.point-pin {
+  position: absolute;
+  z-index: 8;
+  width: 16px;
+  height: 16px;
+  margin-left: -8px;
+  margin-top: -8px;
+  border-radius: 50%;
+  border: 2px solid #2563eb;
+  background: rgba(37, 99, 235, 0.18);
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.8);
+  pointer-events: none;
+}
+
+.point-pin::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 4px;
+  height: 4px;
+  margin: -2px 0 0 -2px;
+  border-radius: 50%;
+  background: #2563eb;
+}
+
+.box-actions {
+  position: absolute;
+  z-index: 12;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 4px;
+  border: 1px solid var(--line-strong);
+  border-radius: 9px;
+  background: rgba(255, 253, 249, 0.98);
+  box-shadow: var(--shadow-md);
+  pointer-events: auto;
+  cursor: default;
+}
+
+.box-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 4px 7px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-2);
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.box-action-btn:hover {
+  background: var(--accent-soft);
+  color: var(--accent-2);
+}
+
+.box-action-primary {
+  background: var(--ink);
+  color: #fff;
+}
+
+.box-action-primary:hover {
+  background: #2c3640;
+  color: #fff;
+}
+
+.box-action-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.box-action-close:hover {
+  background: #ece7dc;
+  color: var(--ink);
+}
+
+/* ---------- Node difficulty, quick digest, child-first chips ---------- */
+
+.tree-focus-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin: 2px 0 7px;
+}
+
+.tree-focus-pts,
+.tree-focus-time {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 99px;
+  font-size: 9.5px;
+  font-weight: 700;
+}
+
+.tree-focus-pts {
+  background: #fdf0d5;
+  border: 1px solid #ecd4a2;
+  color: #7a4f00;
+}
+
+.tree-focus-time {
+  background: var(--surface-3);
+  color: var(--muted);
+}
+
+.tree-quick-digest {
+  margin-top: 6px;
+  padding: 8px 9px;
+  border: 1px solid #c7dfd0;
+  border-radius: 8px;
+  background: #eef5f0;
+}
+
+.tree-quick-digest > span,
+.tree-children-first > span {
+  display: block;
+  margin-bottom: 4px;
+  color: #1b5e3f;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.tree-quick-digest p {
+  margin: 0 0 4px;
+  color: #1f3d2e;
+  font-size: 11.8px;
+  line-height: 1.45;
+}
+
+.tree-quick-digest .tree-connection {
+  margin-bottom: 0;
+  padding-top: 4px;
+  border-top: 1px solid #c7dfd0;
+  color: #2c5140;
+}
+
+.tree-quick-digest .tree-connection strong {
+  color: #1b5e3f;
+}
+
+.tree-children-first {
+  margin-top: 7px;
+  padding: 7px 8px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 8px;
+  background: var(--surface-2);
+}
+
+.tree-children-first > span {
+  color: var(--muted);
+}
+
+.tree-child-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.tree-child-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border: 1px solid var(--line-strong);
+  border-left-width: 4px;
+  border-radius: 99px;
+  background: #fff;
+  color: var(--ink-2);
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.tree-child-chip:hover {
+  background: var(--accent-soft);
+  color: var(--accent-2);
+}
+
+.tree-child-chip small {
+  color: var(--muted);
+  font-size: 9px;
+  font-weight: 700;
+}
+
+.tree-node-diff {
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.tree-node-diff.diff-easy { color: #1b5e3f; }
+.tree-node-diff.diff-medium { color: #1f5f8b; }
+.tree-node-diff.diff-hard { color: #7c281d; }
+.tree-node.is-complete .tree-node-diff { color: #fff; opacity: 0.88; }
+
+.tree-quiz.is-ready {
+  border-color: #d7b46a;
+  box-shadow: 0 4px 14px rgba(180, 130, 40, 0.12);
+}
+
+.tree-quiz:not(.is-ready) {
+  border-color: var(--line);
+  background: var(--surface-2);
+}
+
+.tree-focus-detail > div {
+  white-space: pre-wrap;
+}

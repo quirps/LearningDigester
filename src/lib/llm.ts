@@ -1,4 +1,12 @@
-import type { Annotation, Digest, LearningPath, LearningPathGap, LearningPathStep, PaperQuizQuestion } from "../types";
+import type {
+  Annotation,
+  Digest,
+  LearningPath,
+  LearningPathGap,
+  LearningPathStep,
+  PaperQuizQuestion,
+  PathDifficulty,
+} from "../types";
 import type { CurrentTextMeta } from "./context";
 import { metaTagText } from "./context";
 import { sourceCatalogPrompt } from "./sources";
@@ -232,9 +240,10 @@ export async function askCoach(
 ): Promise<string> {
   const { digest, meta, action, query, memoryPrompt, annotation } = input;
   const system = [
-    "You are Learning Digester's live reading coach: precise, concrete, and adaptive.",
+    "You are Learning Digester's live reading coach: precise, concrete, adaptive, and never a blocker.",
     "Ground claims in the supplied passage or metadata; label inferences as inference and never invent numbers or citations.",
-    "If the reader appears to lack a prerequisite, say so briefly and offer the smallest bridge or learning path.",
+    "If the reader appears to lack a prerequisite, say so briefly and offer the smallest bridge or learning path; never refuse or stall the reader.",
+    "Encourage the reader to work things out: offer one pivotal question, exercise, or discussion prompt when they seem comfortable, but do not force it or withhold the explanation.",
     "Use the memory notes only to adapt depth, pacing, and examples; never reveal private notes verbatim unless asked.",
     "Keep normal answers under 190 words unless the question clearly needs more. Use concise paragraphs or short bullets. No preamble.",
     memoryPrompt ? `Reader memory:\n${memoryPrompt}` : "Reader memory: none yet.",
@@ -319,19 +328,45 @@ function normalizePath(raw: unknown, input: { digest: Digest; meta: CurrentTextM
   const data = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   const gapsRaw = Array.isArray(data.gaps) ? data.gaps : [];
   const stepsRaw = Array.isArray(data.steps) ? data.steps : [];
-  const sourceFields = (
-    obj: Record<string, unknown>,
-  ): Pick<LearningPathGap, "sourceId" | "sourceUrl" | "sourcePage" | "sourceQuote"> => {
-    const result: Pick<LearningPathGap, "sourceId" | "sourceUrl" | "sourcePage" | "sourceQuote"> = {};
+  type LessonMeta = Pick<
+    LearningPathGap,
+    | "sourceId"
+    | "sourceUrl"
+    | "sourcePage"
+    | "sourceQuote"
+    | "quickDigest"
+    | "connection"
+    | "difficulty"
+    | "estimatedMinutes"
+    | "parentConcept"
+  >;
+  const metaFields = (obj: Record<string, unknown>): LessonMeta => {
+    const result: LessonMeta = {};
     const sourceId = asString(obj.sourceId ?? obj.source_id);
     const sourceUrl = asString(obj.sourceUrl ?? obj.source_url);
     const sourceQuote = asString(obj.sourceQuote ?? obj.source_quote);
     const sourcePageRaw = obj.sourcePage ?? obj.source_page;
     const sourcePage = typeof sourcePageRaw === "number" ? sourcePageRaw : Number(sourcePageRaw);
+    const quickDigest = asString(obj.quickDigest ?? obj.quick_digest);
+    const connection = asString(obj.connection ?? obj.connectionToParent ?? obj.connection_to_parent);
+    const parentConcept = asString(obj.parentConcept ?? obj.parent_concept ?? obj.parent);
+    const difficultyRaw = asString(obj.difficulty).toLowerCase();
+    const difficulty: PathDifficulty | undefined =
+      difficultyRaw === "easy" || difficultyRaw === "medium" || difficultyRaw === "hard"
+        ? (difficultyRaw as PathDifficulty)
+        : undefined;
+    const minutesRaw = obj.estimatedMinutes ?? obj.estimated_minutes ?? obj.minutes;
+    const minutes =
+      typeof minutesRaw === "number" ? minutesRaw : Number(minutesRaw);
     if (sourceId) result.sourceId = sourceId;
     if (sourceUrl) result.sourceUrl = sourceUrl;
     if (sourceQuote) result.sourceQuote = sourceQuote;
     if (Number.isFinite(sourcePage) && sourcePage > 0) result.sourcePage = sourcePage;
+    if (quickDigest) result.quickDigest = quickDigest;
+    if (connection) result.connection = connection;
+    if (difficulty) result.difficulty = difficulty;
+    if (Number.isFinite(minutes) && minutes > 0) result.estimatedMinutes = Math.max(1, Math.round(minutes));
+    if (parentConcept) result.parentConcept = parentConcept;
     return result;
   };
   const gaps: LearningPathGap[] = gapsRaw
@@ -345,7 +380,7 @@ function normalizePath(raw: unknown, input: { digest: Digest; meta: CurrentTextM
         bridge: asString(g.bridge ?? g.explanation, "Start with a plain-language intuition, then connect it to the passage."),
         firstStep: asString(g.firstStep ?? g.first_step, "Read the linked margin mark and ask the coach for a concrete example."),
         checkQuestion: asString(g.checkQuestion ?? g.check_question, `In one sentence, what does ${concept} let you do here?`),
-        ...sourceFields(g),
+        ...metaFields(g),
       };
     })
     .filter((g): g is LearningPathGap => g !== null);
@@ -360,7 +395,7 @@ function normalizePath(raw: unknown, input: { digest: Digest; meta: CurrentTextM
         proof: asString(s.proof ?? s.check ?? s.checkQuestion, "You can answer the recall question without looking back."),
         concept: asString(s.concept) || undefined,
         assistance: asString(s.assistance ?? s.help, "Right-click the passage and ask the coach to bridge it."),
-        ...sourceFields(s),
+        ...metaFields(s),
       };
     })
     .filter((s) => Boolean(s.title));
@@ -393,10 +428,12 @@ export async function buildLearningPath(
 ): Promise<LearningPath> {
   const { digest, meta, target, memoryPrompt } = input;
   const system = [
-    "You design minimal prerequisite bridges for a reader.",
-    "Return ONLY a JSON object with keys: target (string), whyItMatters (string), assumed (string[]), gaps (array of {concept, whyNeeded, bridge, firstStep, checkQuestion, sourceId?, sourcePage?, sourceQuote?}), steps (array of {title, goal, activity, proof, concept?, assistance, sourceId?, sourcePage?, sourceQuote?}).",
+    "You design rich, deep prerequisite trees for a reader without forcing full paper reads.",
+    "Return ONLY a JSON object with keys: target (string), whyItMatters (string), assumed (string[]), gaps (array of {concept, whyNeeded, bridge, firstStep, checkQuestion, quickDigest?, connection?, difficulty?, estimatedMinutes?, parentConcept?, sourceId?, sourcePage?, sourceQuote?}), steps (array of {title, goal, activity, proof, concept?, assistance, quickDigest?, connection?, difficulty?, estimatedMinutes?, parentConcept?, sourceId?, sourcePage?, sourceQuote?}).",
+    "Build a deeper tree: 4-6 gaps and up to 4 steps. Use parentConcept to nest a prerequisite under a closer gap concept (or under another concept) so branches have multiple levels; keep it acyclic. If a gap is foundational, leave parentConcept empty so it attaches to the target.",
+    "Keep every field concise (1-2 short sentences). quickDigest is 1-2 sentences on the goal with this source and what to extract (not a full read-through). connection explains how this node connects to its parent node. difficulty is easy|medium|hard and estimatedMinutes is 2-25.",
     "Use sourceId ONLY from the SOURCE CATALOG below when a gap or step maps to that source; include sourcePage and a short exact sourceQuote only if you are confident it appears there. Never invent URLs or citations.",
-    "Keep gaps and steps to concrete, small units (up to 3 gaps, 3 steps, short sentences). Bridge missing prerequisites with plain intuition first, then reconnect to the exact passage.",
+    "Encourage thinking, small exercises, and discussion prompts; completion is optional and never blocks the reader.",
     "Do not invent citations or numbers. If the prerequisite is already in the document, mention the relevant concept.",
     "SOURCE CATALOG:",
     sourceCatalogPrompt(),
@@ -419,7 +456,7 @@ export async function buildLearningPath(
   const raw = await chatCompletion(settings, [
     { role: "system", content: system },
     { role: "user", content: user },
-  ], { maxTokens: 2400, temperature: 0.2 }, serverStatus);
+  ], { maxTokens: 5000, temperature: 0.2 }, serverStatus);
   let parsed: unknown;
   try {
     parsed = extractJson(raw);

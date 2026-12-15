@@ -89,6 +89,21 @@ interface PlaceSnapshot {
   activeAnnotationId: string | null;
   selectedConceptId: string | null;
   activeMeta: CurrentTextMeta | null;
+  docId?: string;
+}
+
+const PLACES_KEY = "ld.places.v1";
+const SIDE_TABS: SideTab[] = ["brief", "notes", "coach", "map", "figures", "animate", "recall", "journey"];
+
+function loadStoredPlaces(): Record<string, PlaceSnapshot> {
+  try {
+    const raw = localStorage.getItem(PLACES_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<string, PlaceSnapshot>;
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
 }
 
 function readerViewKey(view: ReaderView): string {
@@ -153,6 +168,10 @@ export default function App() {
   const [readerNonce, setReaderNonce] = useState(0);
   const [scrollRestore, setScrollRestore] = useState<number | undefined>(undefined);
   const [focusJump, setFocusJump] = useState<ReaderJump | null>(null);
+  const [paneFocus, setPaneFocus] = useState<"reader" | "sidebar">("reader");
+  const liveScrollTopRef = useRef(0);
+  const scrollPersistTimerRef = useRef<number | null>(null);
+  const placeStoreRef = useRef<Record<string, PlaceSnapshot>>({});
   const tabPlacesRef = useRef<Record<string, PlaceSnapshot>>({});
   const sourcePromisesRef = useRef<Map<string, Promise<void>>>(new Map());
   const sourceUrlsRef = useRef<Record<string, string>>({});
@@ -186,6 +205,16 @@ export default function App() {
     setSession(next);
   }
 
+  function persistPlace(place: PlaceSnapshot) {
+    const key = readerViewKey(place.view);
+    placeStoreRef.current = { ...placeStoreRef.current, [key]: place };
+    try {
+      localStorage.setItem(PLACES_KEY, JSON.stringify(placeStoreRef.current));
+    } catch {
+      // Place persistence is a convenience; the in-memory history still works.
+    }
+  }
+
   function trackEvent(input: Omit<Parameters<typeof makeEvent>[2], "id" | "at" | "sessionId" | "docId">) {
     const sess = sessionRef.current;
     const doc = digest;
@@ -215,17 +244,42 @@ export default function App() {
     const saved = loadProgress(next.id);
     setProgress(saved);
     setProgressReady(true);
-    const initial = saved.lastPage && saved.lastPage > 1 ? saved.lastPage : 1;
+    if (saved.activeTab && SIDE_TABS.includes(saved.activeTab as SideTab)) {
+      setTab(saved.activeTab as SideTab);
+    }
+    const storedPlaces = loadStoredPlaces();
+    placeStoreRef.current = storedPlaces;
+    tabPlacesRef.current = { ...storedPlaces };
+    const storedMain = storedPlaces["main"];
+    const hasStoredMain = Boolean(storedMain && storedMain.docId === next.id);
+    const initial =
+      hasStoredMain && storedMain
+        ? storedMain.page
+        : saved.lastPage && saved.lastPage > 1
+          ? saved.lastPage
+          : 1;
     setInitialPage(initial);
     setPage(initial);
+    if (hasStoredMain && storedMain) {
+      setActiveAnnotationId(storedMain.activeAnnotationId);
+      setSelectedConceptId(storedMain.selectedConceptId);
+      setActiveMeta(storedMain.activeMeta ?? defaultMeta(next, initial));
+      setScrollRestore(storedMain.scrollTop > 0 ? storedMain.scrollTop : undefined);
+      liveScrollTopRef.current = storedMain.scrollTop;
+    } else {
+      setActiveAnnotationId(null);
+      setSelectedConceptId(null);
+      setScrollRestore(undefined);
+      setActiveMeta(defaultMeta(next, initial));
+      liveScrollTopRef.current = 0;
+    }
     const nextMemory = loadLongTerm();
     commitMemory(nextMemory);
     const nextSession = loadShortTerm(next.id);
-    nextSession.currentPage = saved.lastPage || 1;
+    nextSession.currentPage = initial;
     commitSession(nextSession);
     startedSessionRef.current = null;
     prevPageRef.current = null;
-    setActiveMeta(defaultMeta(next, saved.lastPage || 1));
   }
 
   useEffect(() => {
@@ -337,6 +391,22 @@ export default function App() {
     el.setAttribute("content", metaTagText(activeMeta));
     if (digest) document.title = `p. ${activeMeta.page}/${numPages} · ${digest.title} — Learning Digester`;
   }, [activeMeta, digest, numPages]);
+
+  useEffect(() => {
+    if (!digest || !activeMeta || !session) return;
+    const place: PlaceSnapshot = {
+      view: readerView,
+      page,
+      scrollTop: liveScrollTopRef.current,
+      activeAnnotationId,
+      selectedConceptId,
+      activeMeta,
+      docId: readerView.kind === "main" ? digest.id : `source:${readerView.source.id}`,
+    };
+    tabPlacesRef.current[readerViewKey(readerView)] = place;
+    persistPlace(place);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [readerView, page, activeAnnotationId, selectedConceptId, activeMeta, digest, session?.sessionId]);
 
   const selectedConcept = useMemo(
     () => digest?.concepts.find((c) => c.id === selectedConceptId) ?? null,
@@ -590,18 +660,44 @@ export default function App() {
 
   function capturePlace(): PlaceSnapshot {
     const scrollEl = document.querySelector<HTMLElement>(".reader-scroll");
-    return {
+    const scrollTop = scrollEl?.scrollTop ?? liveScrollTopRef.current;
+    const place: PlaceSnapshot = {
       view: readerView,
       page,
-      scrollTop: scrollEl?.scrollTop ?? 0,
+      scrollTop,
       activeAnnotationId,
       selectedConceptId,
       activeMeta,
+      docId: digest ? (readerView.kind === "main" ? digest.id : `source:${readerView.source.id}`) : undefined,
     };
+    persistPlace(place);
+    tabPlacesRef.current[readerViewKey(readerView)] = place;
+    return place;
+  }
+
+  function handleScrollPosition(scrollTop: number) {
+    liveScrollTopRef.current = scrollTop;
+    if (scrollPersistTimerRef.current) return;
+    scrollPersistTimerRef.current = window.setTimeout(() => {
+      scrollPersistTimerRef.current = null;
+      if (!digest) return;
+      const place: PlaceSnapshot = {
+        view: readerView,
+        page,
+        scrollTop: liveScrollTopRef.current,
+        activeAnnotationId,
+        selectedConceptId,
+        activeMeta,
+        docId: readerView.kind === "main" ? digest.id : `source:${readerView.source.id}`,
+      };
+      tabPlacesRef.current[readerViewKey(readerView)] = place;
+      persistPlace(place);
+    }, 90);
   }
 
   function applyPlace(place: PlaceSnapshot, options?: { focus?: ReaderJump | null }) {
     if (place.view.kind === "source") void loadSourceTab(place.view.source);
+    liveScrollTopRef.current = place.scrollTop;
     setReaderView(place.view);
     setPage(place.page);
     setInitialPage(place.page);
@@ -623,6 +719,7 @@ export default function App() {
   function handleOpenSource(source: SourceLink, jump?: ReaderJump) {
     const current = capturePlace();
     tabPlacesRef.current[readerViewKey(readerView)] = current;
+    persistPlace(current);
     setReaderHistory((prev) => [...prev.slice(-29), current]);
     const targetPage = jump?.page ?? 1;
     if (source.kind === "main" || source.id === MAIN_SOURCE_ID) {
@@ -631,6 +728,7 @@ export default function App() {
       setInitialPage(targetPage);
       setActiveAnnotationId(null);
       setActiveMeta(digest ? defaultMeta(digest, targetPage) : null);
+      liveScrollTopRef.current = 0;
       setScrollRestore(undefined);
       setFocusJump(jump ? { ...jump } : null);
       setReaderNonce((n) => n + 1);
@@ -643,6 +741,7 @@ export default function App() {
     setInitialPage(targetPage);
     setActiveAnnotationId(null);
     setActiveMeta(defaultMeta(makeSourceDigest(source), targetPage));
+    liveScrollTopRef.current = 0;
     setScrollRestore(undefined);
     setFocusJump(jump ? { ...jump } : null);
     setReaderNonce((n) => n + 1);
@@ -652,6 +751,7 @@ export default function App() {
     if (readerViewKey(view) === readerViewKey(readerView)) return;
     const current = capturePlace();
     tabPlacesRef.current[readerViewKey(readerView)] = current;
+    persistPlace(current);
     setReaderHistory((prev) => [...prev.slice(-29), current]);
     if (view.kind === "source") {
       setOpenSourceIds((prev) => (prev.includes(view.source.id) ? prev : [...prev, view.source.id]));
@@ -666,6 +766,7 @@ export default function App() {
     setPage(1);
     setInitialPage(1);
     setActiveAnnotationId(null);
+    liveScrollTopRef.current = 0;
     setScrollRestore(undefined);
     setFocusJump(null);
     setReaderNonce((n) => n + 1);
@@ -875,8 +976,8 @@ export default function App() {
         </div>
       )}
 
-      <div className="workspace">
-        <main className="reader-pane">
+      <div className={`workspace focus-${paneFocus}`}>
+        <main className="reader-pane" onClickCapture={() => setPaneFocus("reader")}>
           <div className="reader-toolbar">
             <div className="legend" aria-label="Mark legend">
               {KIND_ORDER.map((kind) => (
@@ -894,7 +995,7 @@ export default function App() {
                   <X size={12} />
                 </button>
               ) : (
-                <span className="reader-hint">Select or right-click text for live actions · click a mark to pin</span>
+                <span className="reader-hint">Drag a box over any text/chart · Shift+drag selects text · right-click for actions</span>
               )}
             </div>
           </div>
@@ -1003,6 +1104,7 @@ export default function App() {
               onNumPages={setNumPages}
               onMetaChange={setActiveMeta}
               onContextAction={handleContextAction}
+              onScrollPosition={handleScrollPosition}
             />
           )}
         </main>
@@ -1037,6 +1139,7 @@ export default function App() {
           onOpenSource={handleOpenSource}
           onCompleteNode={handleCompleteNode}
           onQuizResult={handleQuizResult}
+          onActivate={() => setPaneFocus("sidebar")}
         />
       </div>
 

@@ -7,9 +7,15 @@
       "metaBarText": "p. 1 · Attention Is All You Need · CLAIM · The whole paper in one sentence · attention+encoder-decoder · \"We propose a new simple network architecture, the Transformer, based solely on attention mechanisms, dispensi…\"",
       "headMeta": "p. 1 · Attention Is All You Need · CLAIM · The whole paper in one sentence · attention+encoder-decoder · \"We propose a new simple network architecture, the Transformer, based solely on attention mechanisms, dispensi…\""
     },
+    "boxSelection": {
+      "box": 1,
+      "actions": 1,
+      "meta": "p. 1 · Attention Is All You Need · box 400x140 · region · \"Attention Is All You Need Ashish Vaswani ∗ Noam Shazeer ∗\"",
+      "region": true
+    },
     "selection": {
       "text": "Attention Is All You Need",
-      "x": 507.859375,
+      "x": 509.125,
       "y": 409.203125
     },
     "contextMenu": {
@@ -19,9 +25,9 @@
     },
     "liveCoach": {
       "turns": 2,
-      "answerChars": 1148,
+      "answerChars": 1100,
       "metaShown": "p. 1 · Attention Is All You Need · \"Attention Is All You Need\"",
-      "answerPreview": "The highlighted text is just the paper's title: **\"Attention Is All You Need.\"** It's a deliberate pun on the idiom \"all you need is X\" (as in \"all you need is "
+      "answerPreview": "The highlighted text is just the paper's title: **\"Attention Is All You Need.\"** It's a deliberate pun on the Beatles song \"All You Need Is Love.\"\n\nIn plain lan"
     },
     "feedback": {
       "adaptNote": "Saved to memory. The coach will match this depth and raise the challenge next.",
@@ -44,6 +50,9 @@
       "nodes": 10,
       "edges": 9,
       "focusTitle": "Self-attention",
+      "focusBadges": "HARD\n~3 min",
+      "quickDigest": "QUICK DIGEST · YOU DO NOT NEED AN ENTIRE READ-THROUGH\n\nThis local map follows the document's own concept edges. It is a safe route when prerequisites feel heavy; ask the coach to e",
+      "optionalQuizBeforeComplete": 1,
       "savedOffline": 6,
       "drag": {
         "moved": true,
@@ -61,12 +70,12 @@
       "backPlace": {
         "activeTab": "Attention Is All You Need",
         "scrollBefore": 520,
-        "scrollAfter": 511,
+        "scrollAfter": 520,
         "focusNode": "gap-0"
       },
       "completion": {
-        "notice": "+10 pts · Attention",
-        "points": 10
+        "notice": "+12 pts · Attention",
+        "points": 12
       },
       "subtree": {
         "crumbs": [
@@ -74,12 +83,18 @@
           "Attention"
         ],
         "target": "Attention",
-        "nodes": 7
+        "nodes": 11
       },
       "backFromSubtree": {
         "target": "Self-attention",
         "focusNode": "gap-0"
       }
+    },
+    "paneFocus": {
+      "sideWide": 900,
+      "readerNarrow": 540,
+      "sideNarrow": 425,
+      "readerWide": 1015
     },
     "reflection": {
       "rows": 2,
@@ -91,19 +106,24 @@
     },
     "aiReflection": {
       "rows": 3,
-      "preview": "You're off to a strong start: your single question got a \"helped\" rating, and your reflection shows you can connect a concept map to the underlying idea rather "
+      "preview": "**Reflection** You're off to a strong start: the concept-map bridge clearly worked for attention, and you confirmed that plain-language framing at this level of"
     },
     "aiPath": {
-      "treeId": "path-mxp6br5p",
-      "sourceCounts": 2,
-      "nodes": 7,
+      "treeId": "path-mxpam4qk",
+      "sourceCounts": 0,
+      "nodes": 11,
       "target": "Self-attention"
     },
+    "placePersistence": {
+      "storedScroll": 430,
+      "restoredAfterReload": 430,
+      "restoredTab": "Journey"
+    },
     "paperQuiz": {
-      "question": "According to the paper's thesis, what is the core architectural claim of the Transformer?",
+      "question": "According to the paper, what is the main problem with recurrent models that the Transformer is designed to solve?",
       "difficulty": "EASY",
       "explanationShown": 1,
-      "pointsAfter": 30
+      "pointsAfter": 46
     }
   },
   "consoleErrors": [],

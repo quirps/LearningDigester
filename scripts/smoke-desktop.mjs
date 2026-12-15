@@ -107,7 +107,30 @@ try {
     nodes: await page.locator(".tree-node").count(),
     edges: await page.locator(".tree-edge").count(),
     target: await page.locator(".tree-head h4").innerText(),
+    quickDigest: (await page.locator(".tree-quick-digest").innerText()).slice(0, 140),
+    optionalQuiz: await page.locator(".tree-quiz").count(),
   };
+
+  // Clicking side panel gives it majority space; clicking reader flips back.
+  await page.locator(".journey-head h3").click();
+  await page.waitForTimeout(350);
+  const desktopSideWide = (await page.locator(".side-pane").boundingBox()).width;
+  const desktopReaderNarrow = (await page.locator(".reader-pane").boundingBox()).width;
+  await page.locator(".current-meta-text").click();
+  await page.waitForTimeout(350);
+  const desktopSideNarrow = (await page.locator(".side-pane").boundingBox()).width;
+  const desktopReaderWide = (await page.locator(".reader-pane").boundingBox()).width;
+  report.steps.desktopPaneFocus = {
+    sideWide: Math.round(desktopSideWide),
+    readerNarrow: Math.round(desktopReaderNarrow),
+    sideNarrow: Math.round(desktopSideNarrow),
+    readerWide: Math.round(desktopReaderWide),
+  };
+  if (!(desktopSideWide > desktopReaderNarrow) || !(desktopReaderWide > desktopSideNarrow)) {
+    throw new Error("Desktop pane focus did not expand the clicked pane.");
+  }
+  await page.locator(".journey-head h3").click();
+  await page.waitForTimeout(250);
 
   // Desktop source deep link through Rust download_source + return to place.
   await page.waitForFunction(

@@ -73,11 +73,17 @@ const PALETTE: Palette[] = [
   { solid: "#b42318", soft: "#fdf0ee", text: "#7c281d" },
 ];
 
+type Difficulty = "easy" | "medium" | "hard";
+
 interface TreeNode {
   id: string;
   label: string;
   kind: NodeKind;
   summary: string;
+  quickDigest: string;
+  connection: string;
+  difficulty: Difficulty;
+  estimatedMinutes: number;
   points: number;
   source: SourceLink;
   parentId: string | null;
@@ -111,7 +117,25 @@ const CANVAS_W = 900;
 const CANVAS_H = 600;
 
 function nodeDims(kind: NodeKind): { w: number; h: number } {
-  return kind === "target" ? { w: 164, h: 66 } : { w: 148, h: 58 };
+  return kind === "target" ? { w: 172, h: 68 } : { w: 156, h: 62 };
+}
+
+function inferDifficulty(label: string, kind: NodeKind = "gap"): Difficulty {
+  const text = label.toLowerCase();
+  if (/multi.?head|scaled|dot.?product|mask|position|regularization|training|architecture|self.?attention|softmax|backprop|gradient/.test(text)) {
+    return "hard";
+  }
+  if (/basic|intro|intuition|foundation|sequence|recurrence|rnn|lstm|encoder|decoder|lookup|query|key|value|token|vector|translation/.test(text)) {
+    return "easy";
+  }
+  return kind === "target" ? "medium" : "medium";
+}
+
+function weightedPoints(kind: NodeKind, difficulty: Difficulty): number {
+  if (kind === "target") return 0;
+  const multiplier = difficulty === "easy" ? 0.8 : difficulty === "hard" ? 1.8 : 1.2;
+  const base = kind === "step" ? 8 : 10;
+  return Math.max(4, Math.round(base * multiplier));
 }
 
 function slugify(value: string): string {
@@ -128,11 +152,16 @@ function buildTree(path: LearningPath, digest: Digest): TreeGraph {
   const nodes: Record<string, TreeNode> = {};
   const rootId = "target";
   const targetSource = resolveConceptSource(path.target, digest);
+  const targetDifficulty = inferDifficulty(path.target, "target");
   nodes[rootId] = {
     id: rootId,
     label: path.target,
     kind: "target",
     summary: path.whyItMatters,
+    quickDigest: path.whyItMatters,
+    connection: "This is the destination node; its children are the prerequisites to digest first.",
+    difficulty: targetDifficulty,
+    estimatedMinutes: 3,
     points: 0,
     source: targetSource,
     parentId: null,
@@ -149,12 +178,19 @@ function buildTree(path: LearningPath, digest: Digest): TreeGraph {
       sourceQuote: gap.sourceQuote,
     });
     const paletteIndex = (index + 1) % PALETTE.length;
+    const difficulty = gap.difficulty ?? inferDifficulty(gap.concept, "gap");
     return {
       id: `gap-${index}`,
       label: gap.concept,
       kind: "gap",
       summary: gap.bridge,
-      points: 10,
+      quickDigest:
+        gap.quickDigest ??
+        `${source.snippet ?? gap.bridge} Goal here: ${gap.whyNeeded}`,
+      connection: gap.connection ?? gap.whyNeeded,
+      difficulty,
+      estimatedMinutes: gap.estimatedMinutes ?? (difficulty === "hard" ? 8 : difficulty === "medium" ? 5 : 3),
+      points: weightedPoints("gap", difficulty),
       source,
       parentId: rootId,
       childrenIds: [],
@@ -172,12 +208,17 @@ function buildTree(path: LearningPath, digest: Digest): TreeGraph {
       sourceQuote: step.sourceQuote,
     });
     const paletteIndex = (index + 3) % PALETTE.length;
+    const difficulty = step.difficulty ?? inferDifficulty(step.concept || step.title, "step");
     return {
       id: `step-${index}`,
       label: step.title,
       kind: "step",
       summary: step.goal,
-      points: 8,
+      quickDigest: step.quickDigest ?? `${step.goal} Do: ${step.activity}`,
+      connection: step.connection ?? `Practice that supports ${path.target}.`,
+      difficulty,
+      estimatedMinutes: step.estimatedMinutes ?? (difficulty === "hard" ? 7 : difficulty === "medium" ? 5 : 3),
+      points: weightedPoints("step", difficulty),
       source,
       parentId: rootId,
       childrenIds: [],
@@ -187,33 +228,64 @@ function buildTree(path: LearningPath, digest: Digest): TreeGraph {
     };
   });
 
+  for (const gapNode of gapNodes) nodes[gapNode.id] = gapNode;
+  for (const stepNode of stepNodes) nodes[stepNode.id] = stepNode;
+
+  const findByName = (name: string | undefined): TreeNode | null => {
+    if (!name) return null;
+    const needle = name.toLowerCase().trim();
+    if (!needle) return null;
+    return (
+      gapNodes.find((gapNode) => {
+        const label = gapNode.label.toLowerCase();
+        return label === needle || label.includes(needle) || needle.includes(label);
+      }) ??
+      stepNodes.find((stepNode) => {
+        const label = stepNode.label.toLowerCase();
+        return label === needle || label.includes(needle) || needle.includes(label);
+      }) ??
+      null
+    );
+  };
+
+  for (const gapNode of gapNodes) {
+    const parentHint = findByName(gapNode.gap?.parentConcept);
+    gapNode.parentId = parentHint && parentHint.id !== gapNode.id ? parentHint.id : rootId;
+  }
   for (const stepNode of stepNodes) {
+    const hintedParent = findByName(stepNode.step?.parentConcept);
+    if (hintedParent && hintedParent.id !== stepNode.id) {
+      stepNode.parentId = hintedParent.id;
+      continue;
+    }
     const stepLabel = (stepNode.step?.concept || stepNode.step?.title || stepNode.label).toLowerCase();
     const matchGap = gapNodes.find((gapNode) => {
       const gapLabel = gapNode.label.toLowerCase();
       return stepLabel === gapLabel || stepLabel.includes(gapLabel) || gapLabel.includes(stepLabel);
     });
-    if (matchGap) {
-      stepNode.parentId = matchGap.id;
-      matchGap.childrenIds.push(stepNode.id);
-    } else {
-      nodes[rootId].childrenIds.push(stepNode.id);
-    }
-  }
-  for (const gapNode of gapNodes) {
-    nodes[gapNode.id] = gapNode;
-    nodes[rootId].childrenIds.push(gapNode.id);
-  }
-  for (const stepNode of stepNodes) {
-    nodes[stepNode.id] = stepNode;
+    stepNode.parentId = matchGap ? matchGap.id : rootId;
   }
 
-  // Keep target children ordered: gaps first, then unattached steps.
-  const gapIds = gapNodes.map((n) => n.id);
-  const unattachedStepIds = stepNodes.filter((n) => n.parentId === rootId).map((n) => n.id);
-  nodes[rootId].childrenIds = [...gapIds, ...unattachedStepIds];
-  for (const gapNode of gapNodes) {
-    gapNode.childrenIds = stepNodes.filter((n) => n.parentId === gapNode.id).map((n) => n.id);
+  // Attach children; break accidental cycles by falling back to target.
+  const seen = new Set<string>();
+  for (const node of [...gapNodes, ...stepNodes]) {
+    if (node.parentId === node.id) node.parentId = rootId;
+    const visited = new Set<string>([node.id]);
+    let cursor: TreeNode | undefined = nodes[node.parentId ?? rootId];
+    while (cursor && cursor.kind !== "target") {
+      if (visited.has(cursor.id)) {
+        node.parentId = rootId;
+        break;
+      }
+      visited.add(cursor.id);
+      cursor = cursor.parentId ? nodes[cursor.parentId] : undefined;
+    }
+    if (!node.parentId || !nodes[node.parentId]) node.parentId = rootId;
+    if (node.parentId !== rootId) seen.add(node.parentId);
+  }
+  for (const node of [...gapNodes, ...stepNodes]) {
+    if (node.parentId && nodes[node.parentId]) nodes[node.parentId].childrenIds.push(node.id);
+    else nodes[rootId].childrenIds.push(node.id);
   }
 
   return { rootId, nodes, order: Object.keys(nodes) };
@@ -228,13 +300,13 @@ function defaultPositions(tree: TreeGraph): PosMap {
     if (!node.childrenIds.length) {
       const y = cursorY;
       cursorY += dim.h + 42;
-      positions[id] = { x: 40 + depth * 268, y };
+      positions[id] = { x: 40 + depth * 288, y };
       return y + dim.h / 2;
     }
     const childCenters = node.childrenIds.map((childId) => assign(childId, depth + 1));
     const center = (childCenters[0] + childCenters[childCenters.length - 1]) / 2;
     const y = Math.max(28, center - dim.h / 2);
-    positions[id] = { x: 40 + depth * 268, y };
+    positions[id] = { x: 40 + depth * 288, y };
     return y + dim.h / 2;
   };
   assign(tree.rootId, 0);
@@ -380,15 +452,35 @@ export function PrerequisiteTree({
   const panRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null);
 
   const tree = useMemo(() => buildTree(currentPath, digest), [currentPath, digest]);
+  const canvasSize = useMemo(() => {
+    let maxX = 0;
+    let maxY = 0;
+    for (const [id, pos] of Object.entries(positions)) {
+      const node = tree.nodes[id];
+      if (!node) continue;
+      const dim = nodeDims(node.kind);
+      maxX = Math.max(maxX, pos.x + dim.w);
+      maxY = Math.max(maxY, pos.y + dim.h);
+    }
+    return {
+      w: Math.max(CANVAS_W, Math.ceil(maxX + 90)),
+      h: Math.max(CANVAS_H, Math.ceil(maxY + 90)),
+    };
+  }, [positions, tree]);
+  const canvasSizeRef = useRef(canvasSize);
+  useEffect(() => {
+    canvasSizeRef.current = canvasSize;
+  }, [canvasSize]);
 
   const fitView = useCallback(() => {
     const viewport = viewportRef.current;
     if (!viewport) return;
     const vw = viewport.clientWidth || 360;
     const vh = viewport.clientHeight || 340;
-    const nextZoom = Math.max(0.35, Math.min(1.05, Math.min((vw - 12) / CANVAS_W, (vh - 12) / CANVAS_H)));
+    const { w, h } = canvasSizeRef.current;
+    const nextZoom = Math.max(0.32, Math.min(1.05, Math.min((vw - 14) / w, (vh - 14) / h)));
     setZoom(nextZoom);
-    setPan({ x: (vw - CANVAS_W * nextZoom) / 2, y: (vh - CANVAS_H * nextZoom) / 2 });
+    setPan({ x: (vw - w * nextZoom) / 2, y: (vh - h * nextZoom) / 2 });
   }, []);
 
   const applyTreeState = useCallback(
@@ -430,9 +522,22 @@ export function PrerequisiteTree({
   }, [expanded, currentPath.id, fitView]);
 
   useEffect(() => {
+    window.setTimeout(fitView, 120);
+  }, [canvasSize.w, canvasSize.h, fitView]);
+
+  useEffect(() => {
     const onResize = () => fitView();
     window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
+    const viewport = viewportRef.current;
+    let observer: ResizeObserver | null = null;
+    if (viewport && typeof ResizeObserver !== "undefined") {
+      observer = new ResizeObserver(() => fitView());
+      observer.observe(viewport);
+    }
+    return () => {
+      window.removeEventListener("resize", onResize);
+      observer?.disconnect();
+    };
   }, [fitView]);
 
   // Pre-download every linked source PDF into the local cache/Rust folder.
@@ -463,6 +568,10 @@ export function PrerequisiteTree({
   const allDone = prereqNodes.length === 0 || completedCount === prereqNodes.length;
   const bonusKey = `${currentPath.id}:__prereq-bonus`;
   const bonusDone = Boolean(completedMap[bonusKey]);
+  const bonusPoints = useMemo(
+    () => Math.max(15, Math.round(prereqNodes.reduce((sum, node) => sum + node.points, 0) * 0.35)),
+    [prereqNodes],
+  );
 
   useEffect(() => {
     if (allDone && prereqNodes.length > 0 && !bonusDone) {
@@ -470,10 +579,10 @@ export function PrerequisiteTree({
         treeId: currentPath.id,
         nodeId: "__prereq-bonus",
         label: "All prerequisites complete",
-        points: 20,
+        points: bonusPoints,
       });
     }
-  }, [allDone, prereqNodes.length, bonusDone, currentPath.id, onCompleteNode]);
+  }, [allDone, prereqNodes.length, bonusDone, currentPath.id, bonusPoints, onCompleteNode]);
 
   const focused = tree.nodes[focusedId] ?? tree.nodes[tree.rootId];
   const parent = focused.parentId ? tree.nodes[focused.parentId] : null;
@@ -535,8 +644,8 @@ export function PrerequisiteTree({
     if (!drag.moved && Math.hypot(dx, dy) * zoom < 4) return;
     drag.moved = true;
     const dim = nodeDims(node.kind);
-    const x = Math.max(8, Math.min(CANVAS_W - dim.w - 8, drag.origX + dx));
-    const y = Math.max(8, Math.min(CANVAS_H - dim.h - 8, drag.origY + dy));
+    const x = Math.max(8, Math.min(canvasSizeRef.current.w - dim.w - 8, drag.origX + dx));
+    const y = Math.max(8, Math.min(canvasSizeRef.current.h - dim.h - 8, drag.origY + dy));
     setPositions((prev) => ({ ...prev, [node.id]: { x, y } }));
   }
 
@@ -771,8 +880,8 @@ export function PrerequisiteTree({
           />
         </div>
         <span>
-          {completedCount}/{prereqNodes.length} prerequisites complete
-          {allDone ? " · challenge unlocked" : ""}
+          {completedCount}/{prereqNodes.length} complete · bonus +{bonusPoints}
+          {allDone ? " · optional challenge ready" : ""}
         </span>
       </div>
 
@@ -787,12 +896,12 @@ export function PrerequisiteTree({
         <div
           className="tree-canvas"
           style={{
-            width: CANVAS_W,
-            height: CANVAS_H,
+            width: canvasSize.w,
+            height: canvasSize.h,
             transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
           }}
         >
-          <svg className="tree-edges" viewBox={`0 0 ${CANVAS_W} ${CANVAS_H}`} width={CANVAS_W} height={CANVAS_H}>
+          <svg className="tree-edges" viewBox={`0 0 ${canvasSize.w} ${canvasSize.h}`} width={canvasSize.w} height={canvasSize.h}>
             <defs>
               {PALETTE.map((color, index) => (
                 <marker
@@ -901,6 +1010,8 @@ export function PrerequisiteTree({
                 </div>
                 <strong className="tree-node-label">{node.label}</strong>
                 <span className="tree-node-meta">
+                  <span className={`tree-node-diff diff-${node.difficulty}`}>{node.difficulty}</span>
+                  {" · "}
                   {status === "cached" ? (
                     <>
                       <Download size={10} /> saved offline
@@ -908,9 +1019,9 @@ export function PrerequisiteTree({
                   ) : status === "error" ? (
                     "source link"
                   ) : status === "loading" ? (
-                    "downloading source…"
+                    "downloading…"
                   ) : (
-                    "bundled paper"
+                    "bundled"
                   )}
                 </span>
               </div>
@@ -947,17 +1058,48 @@ export function PrerequisiteTree({
             </span>
           </div>
           <h4>{focused.label}</h4>
-          <p>{focused.summary}</p>
+          <div className="tree-focus-badges">
+            <span className={`quiz-difficulty diff-${focused.difficulty}`}>{focused.difficulty}</span>
+            {focused.points > 0 && <span className="tree-focus-pts">+{focused.points} pts</span>}
+            <span className="tree-focus-time">~{focused.estimatedMinutes} min</span>
+          </div>
+          <div className="tree-quick-digest">
+            <span>Quick digest · you do not need an entire read-through</span>
+            <p>{focused.quickDigest}</p>
+            <p className="tree-connection">
+              <strong>Connects to parent{parent ? ` (${parent.label})` : ""}:</strong> {focused.connection}
+            </p>
+          </div>
+          {children.length > 0 && (
+            <div className="tree-children-first">
+              <span>Digest these children first</span>
+              <div className="tree-child-chips">
+                {children.map((child) => (
+                  <button
+                    key={child.id}
+                    type="button"
+                    className="tree-child-chip"
+                    style={{ borderColor: child.palette.solid }}
+                    onClick={() => focusNode(child.id)}
+                  >
+                    {child.label} <small>+{child.points}</small>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
           {focused.gap && (
             <div className="tree-focus-detail">
-              <div><span>First step</span>{focused.gap.firstStep}</div>
-              <div><span>Check</span>{focused.gap.checkQuestion}</div>
+              <div><span>Goal with this source</span>{focused.gap.whyNeeded}</div>
+              <div><span>Optional pivotal exercise</span>{focused.gap.firstStep}</div>
+              <div><span>Think or discuss</span>{focused.gap.checkQuestion}</div>
             </div>
           )}
           {focused.step && (
             <div className="tree-focus-detail">
-              <div><span>Do</span>{focused.step.activity}</div>
-              <div><span>Proof</span>{focused.step.proof}</div>
+              <div><span>Goal</span>{focused.step.goal}</div>
+              <div><span>Optional exercise</span>{focused.step.activity}</div>
+              <div><span>You are ready when</span>{focused.step.proof}</div>
             </div>
           )}
 
@@ -1048,18 +1190,22 @@ export function PrerequisiteTree({
         </div>
       )}
 
-      {stack.length === 0 && allDone && (
-        <section className="tree-quiz">
+      {stack.length === 0 && (
+        <section className={`tree-quiz${allDone ? " is-ready" : ""}`}>
           <header className="tree-quiz-head">
             <div>
-              <div className="eyebrow">Post-paper challenge</div>
+              <div className="eyebrow">{allDone ? "Post-paper challenge unlocked" : "Optional post-paper challenge"}</div>
               <h4><Trophy size={15} /> Test the whole argument</h4>
             </div>
             <span className="tree-points"><Star size={13} /> {quizSource === "fallback" ? "offline set" : "5 / 10 / 15 pts"}</span>
           </header>
           {!quiz.length && (
             <div className="tree-quiz-start">
-              <p>All prerequisites are complete. Unlock tiered questions (easy, medium, hard) and earn bonus points.</p>
+              <p>
+                {allDone
+                  ? "All prerequisites are complete. Try tiered questions (easy, medium, hard) and earn bonus points."
+                  : "Nothing is blocked — you can try this any time. Completing prerequisites just makes it easier (no pressure)."}
+              </p>
               <button type="button" className="btn btn-primary btn-sm" disabled={quizLoading} onClick={() => void startQuiz()}>
                 <Sparkles size={14} /> {quizLoading ? "Writing questions…" : "Generate post-paper questions"}
               </button>
@@ -1126,7 +1272,7 @@ export function PrerequisiteTree({
 
       {stack.length === 0 && !allDone && prereqNodes.length > 0 && (
         <div className="tree-locked">
-          <HelpCircle size={13} /> Complete all {prereqNodes.length} prerequisite node{prereqNodes.length === 1 ? "" : "s"} to unlock the tiered post-paper challenge.
+          <HelpCircle size={13} /> No blockers: follow any branch, skip ahead freely, or try the optional challenge whenever it feels useful.
         </div>
       )}
     </section>

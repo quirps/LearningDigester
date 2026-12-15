@@ -92,12 +92,19 @@ export interface Digest {
   quiz: QuizQuestion[];
 }
 
+export type PathDifficulty = "easy" | "medium" | "hard";
+
 export interface LearningPathGap {
   concept: string;
   whyNeeded: string;
   bridge: string;
   firstStep: string;
   checkQuestion: string;
+  quickDigest?: string;
+  connection?: string;
+  difficulty?: PathDifficulty;
+  estimatedMinutes?: number;
+  parentConcept?: string;
   sourceId?: string;
   sourceUrl?: string;
   sourcePage?: number;
@@ -111,6 +118,11 @@ export interface LearningPathStep {
   proof: string;
   concept?: string;
   assistance: string;
+  quickDigest?: string;
+  connection?: string;
+  difficulty?: PathDifficulty;
+  estimatedMinutes?: number;
+  parentConcept?: string;
   sourceId?: string;
   sourceUrl?: string;
   sourcePage?: number;

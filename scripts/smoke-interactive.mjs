@@ -52,6 +52,27 @@ try {
     headMeta: document.querySelector('meta[name="ld-current-text"]')?.getAttribute("content") ?? "",
   }));
 
+  // Drag-box selection (works for text, diagrams, charts) gathers localized context.
+  const pageSurface = page.locator('.pdf-page[data-page="1"] .page-surface');
+  await pageSurface.scrollIntoViewIfNeeded();
+  const surfaceBox = await pageSurface.boundingBox();
+  const boxStartX = surfaceBox.x + 20;
+  const boxStartY = surfaceBox.y + 170;
+  await page.mouse.move(boxStartX, boxStartY);
+  await page.mouse.down();
+  await page.mouse.move(boxStartX + 400, boxStartY + 140, { steps: 8 });
+  await page.mouse.up();
+  await page.waitForSelector(".box-selection", { timeout: 5000 });
+  report.steps.boxSelection = {
+    box: await page.locator(".box-selection").count(),
+    actions: await page.locator(".box-actions").count(),
+    meta: (await page.locator(".current-meta-text").innerText()).slice(0, 180),
+    region: (await page.locator(".current-meta-text").innerText()).includes("region"),
+  };
+  if (!report.steps.boxSelection.region) throw new Error("Drag box did not produce localized region context.");
+  await page.locator(".box-action-close").click();
+  await page.waitForSelector(".box-selection", { state: "detached", timeout: 3000 });
+
   // Select part of a real PDF text span, then right-click it.
   await page.evaluate(() => {
     const spans = [...document.querySelectorAll('.pdf-page[data-page="1"] .text-layer span')];
@@ -172,8 +193,34 @@ try {
     nodes: await page.locator(".tree-node").count(),
     edges: await page.locator(".tree-edge").count(),
     focusTitle: await page.locator(".tree-focus h4").innerText(),
+    focusBadges: await page.locator(".tree-focus-badges").innerText(),
+    quickDigest: (await page.locator(".tree-quick-digest").innerText()).slice(0, 180),
+    optionalQuizBeforeComplete: await page.locator(".tree-quiz").count(),
   };
   if (!report.steps.tree.nodes || !report.steps.tree.edges) throw new Error("Prerequisite tree did not render nodes/edges.");
+  if (!report.steps.tree.quickDigest) throw new Error("Tree focus card did not show a quick digest.");
+  if (!report.steps.tree.optionalQuizBeforeComplete) throw new Error("Quiz should be optional/non-blocking and visible before prerequisites are complete.");
+
+  // Clicking the side panel gives it majority width; clicking reader flips it back.
+  await page.locator(".journey-head h3").click();
+  await page.waitForTimeout(350);
+  const sideWide = (await page.locator(".side-pane").boundingBox()).width;
+  const readerNarrow = (await page.locator(".reader-pane").boundingBox()).width;
+  await page.locator(".current-meta-text").click();
+  await page.waitForTimeout(350);
+  const sideNarrow = (await page.locator(".side-pane").boundingBox()).width;
+  const readerWide = (await page.locator(".reader-pane").boundingBox()).width;
+  report.steps.paneFocus = {
+    sideWide: Math.round(sideWide),
+    readerNarrow: Math.round(readerNarrow),
+    sideNarrow: Math.round(sideNarrow),
+    readerWide: Math.round(readerWide),
+  };
+  if (!(sideWide > readerNarrow) || !(readerWide > sideNarrow)) {
+    throw new Error("Pane focus did not give the clicked pane the majority of space.");
+  }
+  await page.locator(".journey-head h3").click();
+  await page.waitForTimeout(250);
 
   // Wait for automatic source PDF downloads to be cached locally.
   await page.waitForFunction(
@@ -345,8 +392,26 @@ try {
     },
     { treeId: quizTreeId, nodeIds: quizNodeIds },
   );
+  // Zero-friction place persistence survives reload immediately.
+  await page.evaluate(() => {
+    const el = document.querySelector(".reader-scroll");
+    if (el) el.scrollTop = 430;
+  });
+  await page.waitForTimeout(450);
+  const storedScroll = await page.evaluate(() => JSON.parse(localStorage.getItem("ld.places.v1") || "{}").main?.scrollTop ?? 0);
   await page.reload({ waitUntil: "domcontentloaded" });
   await page.waitForSelector(".text-layer span", { timeout: 20_000 });
+  await page.waitForFunction(() => document.querySelectorAll(".page-placeholder").length === 0, { timeout: 45_000 });
+  await page.waitForTimeout(500);
+  const restoredAfterReload = await page.evaluate(() => document.querySelector(".reader-scroll")?.scrollTop ?? 0);
+  report.steps.placePersistence = {
+    storedScroll,
+    restoredAfterReload,
+    restoredTab: await page.locator(".side-tab.is-on").innerText(),
+  };
+  if (Math.abs(restoredAfterReload - storedScroll) > 70) {
+    throw new Error(`Immediate place persistence failed: ${storedScroll} -> ${restoredAfterReload}`);
+  }
   await page.locator(".side-tab", { hasText: "Journey" }).click();
   await page.waitForSelector(".tree-quiz", { timeout: 10_000 });
   await page.locator(".tree-quiz-start .btn").click();

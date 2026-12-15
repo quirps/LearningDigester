@@ -2,7 +2,8 @@
 
 - **Date:** 2026-12-15
 - **Repo:** https://github.com/quirps/LearningDigester (pushed to `main`)
-- **Installer (latest):** https://github.com/quirps/LearningDigester/releases/tag/v0.1.2 (prerelease; unsigned; SHA-256 `48B2B6BF57EF9DAA617F1DFE1BCACF91A71517BC5E32499693198CA04C1D61BF`)
+- **Installer (latest):** https://github.com/quirps/LearningDigester/releases/tag/v0.1.3 (prerelease; unsigned; SHA-256 `60EFA8A535A313C63CB92116795E1D4D217E9697DBB0C276193EA4FAEC94672B`)
+- **Installer (v0.1.2):** https://github.com/quirps/LearningDigester/releases/tag/v0.1.2 (prerelease; unsigned; SHA-256 `48B2B6BF57EF9DAA617F1DFE1BCACF91A71517BC5E32499693198CA04C1D61BF`)
 - **Installer (v0.1.1):** https://github.com/quirps/LearningDigester/releases/tag/v0.1.1 (prerelease; unsigned; SHA-256 `40E376D20E08316104E0C02C81266FA7B0AD0FFF843565F7504C255B5780E3B0`)
 - **Installer (initial scaffold):** https://github.com/quirps/LearningDigester/releases/tag/v0.1.0 (prerelease; unsigned; SHA-256 `93069ba808d6d912480206ec454a0df6c39a7eb6da585c996316529ab6e24565`)
 - **Objective:** Standalone local app that takes a PDF (eventually EPUB/DjVu) and makes it as easy as possible to digest: auto first-pass highlights, hover margin notes, concept links/map, figures, animations, adaptive recall.
@@ -13,6 +14,19 @@
   - API + local models eventually; **DeepSeek is the initial default**, OpenRouter is the fallback. No keys were present in the session environment or stored in the repo.
   - Pilot source: original *Attention Is All You Need* PDF (arXiv:1706.03762), then iterate.
   - License: MIT. Push directly to `main`.
+
+## Follow-up session — majority pane focus, deeper tree, drag-box highlighting, zero-friction place saving (2026-12-15 v0.1.3)
+
+### Implemented and verified
+
+- **Majority-space pane focus (`src/App.tsx`, `src/components/SidePanel.tsx`, `src/styles.css`):** clicking the PDF/reader or the side panel gives that pane the majority width with a short transition. Verified widths at 1440px: reader-focused side 425 / reader 1015; side-focused side 900 / reader 540. Tree viewport grows in side focus (`min(64vh, 720px)`) and auto re-fits via ResizeObserver.
+- **Deeper/wider prerequisite tree:** AI path prompt now requests 4-6 gaps + up to 4 steps, `parentConcept` for multi-level nesting, concise fields, and `maxTokens: 5000`; `buildTree` honors parent hints with cycle guards, dynamic canvas size, and larger node dimensions. Local concept-edge fallback still provides offline paths.
+- **Difficulty-weighted points + quick digest per node:** `PathDifficulty` (`easy|medium|hard`) and `estimatedMinutes` added to gap/step schema and prompt; points are weighted (gap 8/12/18, step 6/10/14 by difficulty). Node cards show difficulty + weighted points; focus card adds `Quick digest · you do not need an entire read-through`, connection to parent, digest-first child chips, goal with this source, optional pivotal exercise, and think/discuss prompt.
+- **Non-blocking learning:** post-paper challenge is available any time (optional until ready, no lock); messaging and coach prompt explicitly encourage thinking/exercises/discussion without blocking explanations. Figures/Animate tabs remain legacy/optional, not the focus.
+- **Drag-box highlighting (`src/components/PdfReader.tsx`):** left-drag on any page grows a box over text/diagrams/charts (`Shift+drag` keeps native text selection). Pointer-up gathers localized text intersecting the box, nearby page text, nearest annotation/concepts, and box geometry into `CurrentTextMeta` (`source: "box"`, `box`). Floating box action bar: Ask / Explain / Example / Prereqs / Save / Clear. Single click drops a point pin and gathers localized context at that point. Right-click inside a box reuses the box context.
+- **Zero-friction place saving:** `ld.places.v1` persists active view/page/scrollTop/annotation/concept/meta per document immediately on scroll (90ms debounce) and state changes; main place + active tab restore on reload; back/tab switching restores scrollTop instantly (placeholder-aware polling, no smooth-scroll animation). Verified 520 -> 520 after source round-trip and 430 -> 430 after reload in Journey tab.
+- **Version/build:** bumped to `0.1.3`; desktop `learning-digester.exe` SHA-256 `7CB915C62EB246D3A27385F19AD424D6803AF6716F42C037EBD778FEE408A1E9`, NSIS installer 7,715,452 bytes SHA-256 `60EFA8A535A313C63CB92116795E1D4D217E9697DBB0C276193EA4FAEC94672B`.
+- **Verification passed:** `npm run build`; `npm run smoke -- http://127.0.0.1:4173/`; `npm run smoke:interactive -- http://127.0.0.1:4173/` (box selection region context, pane focus widths, tree quick digest/optional quiz/drag/expand/source deep-link/back-place/weighted completion/subtree/AI path/tiered quiz, place persistence reload); `npm run smoke:desktop -- 9222` (Tauri WebView2, Rust LLM + source download, pane focus, quick digest/optional quiz, source round-trip).
 
 ## Follow-up session — interactive prerequisite tree + source swapping (2026-12-15 v0.1.2)
 

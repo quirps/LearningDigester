@@ -17,8 +17,8 @@
       "head": "Attention Is All You Need"
     },
     "desktopCoach": {
-      "answerChars": 883,
-      "preview": "The highlighted text is just the paper's title, **\"Attention Is All You Need.\"** It's a pun: the authors argue that *attention* — a mechanism that lets a model "
+      "answerChars": 1021,
+      "preview": "The highlighted text is just the paper's **title**, \"Attention Is All You Need.\" It's a deliberate pun: the authors argue that *attention* — a mechanism that le"
     },
     "desktopFeedback": {
       "feedbackEvents": 1,
@@ -29,7 +29,15 @@
       "treePanel": 1,
       "nodes": 10,
       "edges": 9,
-      "target": "Self-attention"
+      "target": "Self-attention",
+      "quickDigest": "QUICK DIGEST · YOU DO NOT NEED AN ENTIRE READ-THROUGH\n\nThis local map follows the document's own concept edges. It is a safe route when prer",
+      "optionalQuiz": 1
+    },
+    "desktopPaneFocus": {
+      "sideWide": 900,
+      "readerNarrow": 540,
+      "sideNarrow": 425,
+      "readerWide": 1015
     },
     "desktopSource": {
       "sourceTab": "Neural Machine Translation by…",

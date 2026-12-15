@@ -1,5 +1,12 @@
 import type { Annotation, Digest } from "../types";
 
+export interface TextBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
 export interface CurrentTextMeta {
   documentId: string;
   documentTitle: string;
@@ -10,7 +17,9 @@ export interface CurrentTextMeta {
   conceptIds: string[];
   selection: string;
   nearbyText: string;
-  source: "page" | "cursor" | "selection";
+  source: "page" | "cursor" | "selection" | "box";
+  box?: TextBox;
+  point?: { x: number; y: number };
 }
 
 export function shortenText(text: string, max = 140): string {
@@ -25,6 +34,8 @@ export function metaTagText(meta: CurrentTextMeta | null): string {
   if (meta.annotationKind) parts.push(meta.annotationKind.toUpperCase());
   if (meta.annotationTitle) parts.push(meta.annotationTitle);
   if (meta.conceptIds.length) parts.push(meta.conceptIds.join("+"));
+  if (meta.box) parts.push(`box ${Math.round(meta.box.w)}x${Math.round(meta.box.h)}`);
+  if (meta.source === "box") parts.push("region");
   const excerpt = meta.selection || meta.nearbyText;
   if (excerpt) parts.push(`"${shortenText(excerpt, 110)}"`);
   return parts.join(" · ");

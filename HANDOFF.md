@@ -1,0 +1,112 @@
+# Handoff: Learning Digester initial scaffold
+
+- **Date:** 2026-12-15
+- **Repo:** https://github.com/quirps/LearningDigester (pushed to `main`)
+- **Objective:** Standalone local app that takes a PDF (eventually EPUB/DjVu) and makes it as easy as possible to digest: auto first-pass highlights, hover margin notes, concept links/map, figures, animations, adaptive recall.
+- **Decisions locked with the founder:**
+  - Thin PDF.js prototype first (not a ReadAny/Readest fork).
+  - Windows desktop app via Tauri; web preview is the verified surface for now.
+  - Hybrid annotation: AI builds the map and candidate marks; depth appears on hover/on demand.
+  - API + local models eventually; **DeepSeek is the initial default**, OpenRouter is the fallback. No keys were present in the session environment or stored in the repo.
+  - Pilot source: original *Attention Is All You Need* PDF (arXiv:1706.03762), then iterate.
+  - License: MIT. Push directly to `main`.
+
+## Current state
+
+### Verified
+
+- `npm run build` passes (TypeScript + Vite) on Node 22.20.0.
+- Preview server on `http://127.0.0.1:4173` was started with the AIUniverse launcher and is tracked in `.ai/jobs/learning-digester-preview.json` (pid may change; check `start-service.ps1 -Name learning-digester-preview -Cwd ... -Status`; stop with `-Stop`).
+- `node scripts/smoke-ui.mjs http://127.0.0.1:4173/` passed with real Chrome via `playwright-core`. Result is in `docs/smoke-report.json`; screenshots are in `docs/screenshots/`:
+  - 15 pages, 0 placeholders, 69 highlight rectangles, all 29 annotation IDs anchored.
+  - Hover card opens with the expected note; click pins it in the Notes tab.
+  - Map: 10 nodes, 10 edges, selecting Self-attention sets the filter.
+  - Figures: 3 cards, 3 Mermaid SVGs, 0 failures.
+  - Animation: 11 tokens, step controls advance.
+  - Recall: 8 questions, correct first answer marks a concept secure.
+  - Settings: opens with DeepSeek selected among 2 providers.
+  - 0 page errors, 0 console errors.
+- `node scripts/validate-digest.mjs public/digests/attention-is-all-you-need.json <pages-text.json>` reports 29 annotations, 0 missing anchors, 0 unknown concepts, 0 invalid quiz items.
+
+### Implemented
+
+- `src/App.tsx`: digest loading, PDF/digest import, page tracking, local progress, settings, concept/annotation selection, reading-progress persistence in `localStorage` under `ld.progress.<digestId>` and `ld.llm.v1`.
+- `src/components/PdfReader.tsx`: PDF.js canvas renderer (fixed 780px page width, DPR-aware), text-item anchor matching, highlight buttons, hover card, scroll-to-mark, IntersectionObserver page tracking, initial page restore.
+- `src/lib/anchors.ts`: normalized quote → rectangle mapping. Matches case/whitespace/quote variants; splits a quote across PDF text items; partial item overlap is approximated proportionally. If an anchor cannot be found, it is silently unhighlighted, so `validate-digest.mjs` and the smoke test remain the guard.
+- `src/components/SidePanel.tsx`: six views — Brief, Notes, Map, Figures, Animate, Recall. Notes tab pins one mark and includes concept chips and the `Explain more` box.
+- `src/components/RecallPanel.tsx`: quiz with per-question feedback, all/unanswered/missed filters, concept mastery, weak spots list, reset.
+- `src/components/AttentionAnimation.tsx`: interactive four-step attention toy for the sentence “The animal didn't cross the street because it was too tired.”
+- `scripts/digest.mjs`: single-call PDF → DeepSeek/OpenRouter JSON pipeline. Extracts pages with pdfjs-dist legacy build, builds a strict schema prompt, calls the provider with `response_format: json_object`, normalizes/repairs structure, drops anchors that fail verbatim matching, copies the PDF to `public/papers/<slug>.pdf`, writes the digest, and stores work artifacts in `.ai/digest-work/<slug>/`. Reads `.env` or environment. Never logs keys.
+- `scripts/extract-text.mjs`, `scripts/validate-digest.mjs`, `scripts/smoke-ui.mjs`.
+- `src-tauri/`: Tauri 2 shell initialized with the local CLI, identifier `com.learningdigester.app`, window 1440×940 (min 1080×720), app icons regenerated from `public/favicon.svg`, MIT metadata in `Cargo.toml`.
+
+### Not yet verified / not done
+
+- **Tauri binary has not been compiled.** `npm run desktop:build:nsis` and `npm run desktop:dev` are configured but were not run to completion. First Rust build will take a while. Check `src-tauri/target/release/bundle/nsis/`.
+- **No live LLM call was made.** No `DEEPSEEK_API_KEY` or `OPENROUTER_API_KEY` was set in this session. `Explain more` and `npm run digest` are syntax-checked only. DeepSeek CORS from a browser is unverified; if it fails, use OpenRouter or move the call behind a Tauri command.
+- No key management beyond `localStorage`; in the desktop build the key should move to the Rust side or OS credential storage.
+- No streaming; `Explain more` waits for the full response (45s timeout).
+- Digests for any second document do not exist yet. The pipeline is single-call and truncates past 120k characters.
+- No text-selection layer over the PDF (canvas only), no annotation export back to PDF, no EPUB/DjVu/OCR/web capture.
+- No true adaptive scheduler: mastery is accuracy per concept only, not spaced repetition.
+- Concept map layout is hand-placed for the pilot and edge labels crowd the centre.
+- Hover card is fixed-position and pointer-events none; it cannot be hovered into or clicked directly (click the highlight to pin).
+- No accessibility audit (axe) yet; basic labels/roles/focus rings exist.
+
+## Next steps (in order)
+
+1. **Run the desktop build.**
+   ```powershell
+   npm install
+   npm run desktop:build:nsis
+   ```
+   Fix any Tauri config/capability issues. Launch the installer or `src-tauri/target/release/learning-digester.exe` and repeat the smoke checks against the real window. Note the window API currently exposes no Tauri JS APIs, so no extra capability should be required.
+2. **Move model calls behind Rust.** Add a `tauri::command` that reads the key from a local config and posts to DeepSeek/OpenRouter, returning the answer. Keep the browser `fetch` path as a dev fallback. This removes the CORS question and keeps the key out of the web view.
+3. **Test `npm run digest` with a real key.** Copy `.env.example` → `.env`, set `DEEPSEEK_API_KEY`, run on `public/papers/attention-is-all-you-need.pdf` to a scratch output path, validate anchors, compare with the hand-authored digest. If anchors get dropped, add a second "repair anchors" pass that sends the dropped quotes and page text back to the model.
+4. **Add a second document** (an introductory attention article, per the original use case) and confirm the UI holds up with a different digest shape.
+5. **Improve the reading loop.** Selectable text layer; concept-click scrolling to the first mark; keyboard navigation between marks (`j`/`k` or arrow keys); a "next unread mark" action; expand the map with click-to-highlight edges.
+6. **Adaptive layer.** Add spaced review (1/3/7/14/30 days), store attempts with timestamps, schedule missed concepts, surface "review due" in the Brief and Recall tabs. The DeepRead skill's Feynman loop is the reference model (`docs/landscape.md`).
+7. **More formats.** EPUB via `foliate-js` (MIT) after the PDF loop is solid; DjVu/OCR later. For web articles, the Onhand browser-extension model is the reference.
+8. **Visuals beyond Mermaid.** Consider deterministic checked SVG/animation from Straightedge (MIT) or Manim for opt-in deeper animations; keep Mermaid as the fast default.
+
+## Commands
+
+```powershell
+# web
+npm install
+npm run dev              # http://localhost:5173
+npm run build
+npm run preview          # http://127.0.0.1:4173
+
+# validation / smoke (needs preview running)
+npm run extract -- public/papers/attention-is-all-you-need.pdf .ai/attention-text.json
+npm run validate -- public/digests/attention-is-all-you-need.json .ai/attention-text.json
+npm run smoke -- http://127.0.0.1:4173/
+
+# pipeline (needs a key in env or .env)
+npm run digest -- path/to/paper.pdf
+
+# desktop
+npm run desktop:dev
+npm run desktop:build:nsis
+
+# tracked preview service
+& "C:\Users\Joe\Documents\Playground\AIUniverse\runtime\scripts\start-service.ps1" -Name learning-digester-preview -Cwd "C:\Users\Joe\Documents\Playground\LearningDigester" -Status
+& "C:\Users\Joe\Documents\Playground\AIUniverse\runtime\scripts\start-service.ps1" -Name learning-digester-preview -Cwd "C:\Users\Joe\Documents\Playground\LearningDigester" -Stop
+```
+
+## Open questions for next session
+
+- Does DeepSeek's API allow browser CORS for the key path, or should the desktop build require the Rust proxy before shipping? (Assume proxy required.)
+- For the second document, pick one introductory article and one textbook chapter to calibrate the digest prompt across difficulty levels.
+- Should the app eventually bundle a local model (Ollama/llama.cpp) instead of requiring a key, and if so which minimum model quality is acceptable for margin notes?
+- Does the product need true PDF annotation export (write highlights back to the PDF) or is the sidecar digest JSON enough?
+- What is the success metric for "digest 100% of what they're reading"? Proposed: after a session, the reader can answer all recall questions and explain each concept-map edge; instrument time-to-read and quiz accuracy before/after.
+
+## Files worth reading first
+
+- `docs/landscape.md` — prior-art options and why this base was chosen.
+- `public/digests/attention-is-all-you-need.json` — the pilot digest (29 annotations, 10 concepts, 3 figures, 1 animation, 8 quiz).
+- `src/lib/anchors.ts` — the anchoring logic that makes hover marks line up with PDF text.
+- `scripts/digest.mjs` — the generation pipeline and its normalization rules.
+- `docs/smoke-report.json` and `docs/screenshots/` — last verified evidence.

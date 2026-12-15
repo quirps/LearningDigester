@@ -1,0 +1,37 @@
+{
+  "name": "learning-digester",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "A local-first reading copilot that pre-digests dense documents into hoverable margin notes, concept maps, figures, animations, and recall checks.",
+  "license": "MIT",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "extract": "node scripts/extract-text.mjs",
+    "digest": "node scripts/digest.mjs",
+    "validate": "node scripts/validate-digest.mjs",
+    "smoke": "node scripts/smoke-ui.mjs",
+    "tauri": "tauri",
+    "desktop:dev": "tauri dev",
+    "desktop:build": "tauri build",
+    "desktop:build:nsis": "tauri build --bundles nsis"
+  },
+  "dependencies": {
+    "lucide-react": "^0.468.0",
+    "mermaid": "^11.4.1",
+    "pdfjs-dist": "^4.10.38",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "playwright-core": "^1.66.0",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.5"
+  }
+}

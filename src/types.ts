@@ -1,0 +1,95 @@
+export type AnnotationKind =
+  | "claim"
+  | "method"
+  | "term"
+  | "evidence"
+  | "result"
+  | "caveat"
+  | "context";
+
+export type Confidence = "from-paper" | "inference";
+
+export interface Annotation {
+  id: string;
+  page: number;
+  anchor: string;
+  kind: AnnotationKind;
+  importance: 1 | 2 | 3;
+  title: string;
+  note: string;
+  why: string;
+  concepts: string[];
+  confidence: Confidence;
+  prompt?: string;
+}
+
+export interface Concept {
+  id: string;
+  label: string;
+  short: string;
+  x: number;
+  y: number;
+}
+
+export interface ConceptEdge {
+  from: string;
+  to: string;
+  label: string;
+}
+
+export interface FigureSpec {
+  id: string;
+  title: string;
+  caption: string;
+  concepts: string[];
+  mermaid: string;
+}
+
+export interface AnimationSpec {
+  id: string;
+  title: string;
+  caption: string;
+  kind: string;
+  concepts: string[];
+}
+
+export interface QuizQuestion {
+  id: string;
+  concept: string;
+  question: string;
+  options: string[];
+  answer: number;
+  explanation: string;
+  difficulty: "core" | "stretch";
+}
+
+export interface DigestSummary {
+  oneLine: string;
+  problem: string;
+  insight: string;
+  evidence: string[];
+  limits: string[];
+}
+
+export interface Digest {
+  id: string;
+  title: string;
+  authors: string;
+  year: number;
+  venue: string;
+  sourceUrl: string;
+  paperFile: string;
+  readingTimeMin: number;
+  difficulty: string;
+  thesis: string;
+  howToRead: string[];
+  summary: DigestSummary;
+  concepts: Concept[];
+  conceptEdges: ConceptEdge[];
+  annotations: Annotation[];
+  figures: FigureSpec[];
+  animations: AnimationSpec[];
+  quiz: QuizQuestion[];
+}
+
+export type SideTab = "brief" | "notes" | "map" | "figures" | "animate" | "recall";

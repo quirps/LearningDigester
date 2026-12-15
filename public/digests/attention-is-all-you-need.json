@@ -1,0 +1,643 @@
+{
+  "id": "attention-is-all-you-need",
+  "title": "Attention Is All You Need",
+  "authors": "Vaswani et al. (Google Brain / Google Research / University of Toronto)",
+  "year": 2017,
+  "venue": "NeurIPS 2017",
+  "sourceUrl": "https://arxiv.org/abs/1706.03762",
+  "paperFile": "/papers/attention-is-all-you-need.pdf",
+  "readingTimeMin": 35,
+  "difficulty": "dense",
+  "thesis": "Replace recurrence and convolution with attention alone. Every output position can look at every input position in one step, so training parallelizes across sequence positions and long-range dependencies become short paths.",
+  "howToRead": [
+    "Read the abstract as a claim + evidence pair: what is claimed (attention alone is enough) and what backs it (BLEU scores at lower training cost).",
+    "Use section 3 as the mechanism: 3.2 attention, 3.2.2 multi-head, 3.5 positional encoding. Everything else is evidence, comparison, or training detail.",
+    "Treat tables 1-3 as the argument: complexity, results, and ablations. Read section 6.2 to see which design choices actually mattered."
+  ],
+  "summary": {
+    "oneLine": "A sequence model built only from attention: faster to train, better BLEU, and the architectural ancestor of modern transformers.",
+    "problem": "Recurrent models process tokens one step at a time. Hidden state h_t depends on h_{t-1}, so training cannot parallelize across positions and long-range dependencies must travel through a long chain of steps.",
+    "insight": "Let every position attend to every other position directly. Scaled dot-product attention gives each query a weighted mix of values; multiple heads do this in several learned subspaces; positional encodings inject order because there is no recurrence or convolution left.",
+    "evidence": [
+      "WMT 2014 English-to-German: 28.4 BLEU for the big model, over 2 BLEU above the previous best including ensembles.",
+      "WMT 2014 English-to-French: 41.8 single-model BLEU in the abstract and Table 2, trained for 3.5 days on eight P100 GPUs.",
+      "Base model: 100,000 steps, about 12 hours on eight P100 GPUs; it already beats prior published models and ensembles.",
+      "Ablations: too few heads hurts (single head is 0.9 BLEU worse); too many heads also drops quality; learned positional embeddings perform nearly identically to sinusoidal ones."
+    ],
+    "limits": [
+      "The headline experiments are machine translation; parsing is a smaller transfer test.",
+      "Self-attention per layer is O(n^2 * d), so very long sequences get expensive; the paper flags restricted attention as future work.",
+      "The body text reports 41.0 BLEU for the big English-to-French model while the abstract and Table 2 report 41.8. Treat this as a version/editing inconsistency to verify before citing.",
+      "Interpretability is suggested, not established: the paper says individual heads appear related to syntactic and semantic structure, with examples in the appendix."
+    ]
+  },
+  "concepts": [
+    {
+      "id": "recurrence",
+      "label": "Recurrence bottleneck",
+      "short": "RNN-style computation one token at a time. The sequential dependency is what blocks parallel training.",
+      "x": 10,
+      "y": 14
+    },
+    {
+      "id": "attention",
+      "label": "Attention",
+      "short": "A weighted lookup: a query scores keys, softmax turns scores into weights, and the output is a weighted sum of values.",
+      "x": 30,
+      "y": 8
+    },
+    {
+      "id": "parallelization",
+      "label": "Parallel training",
+      "short": "Computing all sequence positions at once instead of waiting for the previous time step.",
+      "x": 10,
+      "y": 44
+    },
+    {
+      "id": "encoder-decoder",
+      "label": "Encoder-decoder",
+      "short": "The encoder builds a memory of the input; the decoder generates the output while attending to that memory and to its own past.",
+      "x": 31,
+      "y": 42
+    },
+    {
+      "id": "self-attention",
+      "label": "Self-attention",
+      "short": "Attention where queries, keys, and values all come from the same sequence, so positions can directly compare with each other.",
+      "x": 52,
+      "y": 22
+    },
+    {
+      "id": "scaled-dot-product",
+      "label": "Scaled dot-product",
+      "short": "Attention(Q,K,V) = softmax(QK^T / sqrt(d_k)) V. The scaling stops large dot products from pushing softmax into tiny gradients.",
+      "x": 72,
+      "y": 10
+    },
+    {
+      "id": "multi-head",
+      "label": "Multi-head attention",
+      "short": "h parallel attention heads in different learned subspaces; concatenate and project the results.",
+      "x": 88,
+      "y": 36
+    },
+    {
+      "id": "masking",
+      "label": "Decoder masking",
+      "short": "Setting attention scores for future positions to -infinity before softmax, preserving the autoregressive property.",
+      "x": 43,
+      "y": 64
+    },
+    {
+      "id": "positional-encoding",
+      "label": "Positional encoding",
+      "short": "Sinusoidal vectors added to token embeddings so a recurrence-free model still knows token order and relative offsets.",
+      "x": 66,
+      "y": 60
+    },
+    {
+      "id": "evidence-cost",
+      "label": "Evidence & cost",
+      "short": "BLEU results, training time and GPU cost, ablations, and the parsing transfer test.",
+      "x": 88,
+      "y": 66
+    }
+  ],
+  "conceptEdges": [
+    { "from": "recurrence", "to": "attention", "label": "replaced by" },
+    { "from": "attention", "to": "parallelization", "label": "enables" },
+    { "from": "attention", "to": "self-attention", "label": "applied within one sequence" },
+    { "from": "encoder-decoder", "to": "self-attention", "label": "uses" },
+    { "from": "encoder-decoder", "to": "masking", "label": "decoder needs" },
+    { "from": "self-attention", "to": "scaled-dot-product", "label": "scored by" },
+    { "from": "scaled-dot-product", "to": "multi-head", "label": "parallel heads" },
+    { "from": "encoder-decoder", "to": "multi-head", "label": "uses" },
+    { "from": "positional-encoding", "to": "self-attention", "label": "injects order" },
+    { "from": "self-attention", "to": "evidence-cost", "label": "tested by" }
+  ],
+  "annotations": [
+    {
+      "id": "a01",
+      "page": 1,
+      "anchor": "The dominant sequence transduction models are based on complex recurrent or convolutional neural networks that include an encoder and a decoder.",
+      "kind": "context",
+      "importance": 2,
+      "title": "The baseline being attacked",
+      "note": "Before this paper, strong sequence-to-sequence models paired an encoder and a decoder built from RNNs or CNNs. The encoder reads the input; the decoder writes the output.",
+      "why": "You cannot judge the claim 'attention alone is enough' until you know what was removed: recurrence and convolution.",
+      "concepts": ["recurrence", "encoder-decoder"],
+      "confidence": "from-paper",
+      "prompt": "What job do the encoder and decoder each do in a sequence-to-sequence model?"
+    },
+    {
+      "id": "a02",
+      "page": 1,
+      "anchor": "We propose a new simple network architecture, the Transformer, based solely on attention mechanisms, dispensing with recurrence and convolutions entirely.",
+      "kind": "claim",
+      "importance": 3,
+      "title": "The whole paper in one sentence",
+      "note": "This is the thesis. The Transformer keeps the encoder-decoder shape but removes recurrence and convolution, leaving attention as the mechanism that moves information between positions.",
+      "why": "Every later section either explains this mechanism or tests whether removing recurrence really works.",
+      "concepts": ["attention", "encoder-decoder"],
+      "confidence": "from-paper",
+      "prompt": "What exactly is removed, and what replaces it?"
+    },
+    {
+      "id": "a03",
+      "page": 1,
+      "anchor": "Experiments on two machine translation tasks show these models to be superior in quality while being more parallelizable and requiring significantly less time to train.",
+      "kind": "claim",
+      "importance": 2,
+      "title": "Claim + evidence in one line",
+      "note": "The promise has two parts: better translation quality AND cheaper training. 'More parallelizable' is the mechanism that makes the cost claim plausible.",
+      "why": "Separate the quality claim from the cost claim when you evaluate the evidence later.",
+      "concepts": ["parallelization", "evidence-cost"],
+      "confidence": "from-paper",
+      "prompt": "Which later table or section supports the quality claim, and which supports the cost claim?"
+    },
+    {
+      "id": "a04",
+      "page": 1,
+      "anchor": "Our model achieves 28.4 BLEU",
+      "kind": "result",
+      "importance": 3,
+      "title": "Headline result: 28.4 BLEU (EN-DE)",
+      "note": "BLEU scores translation overlap with references; higher is better. 28.4 is the big Transformer's score on English-to-German, over 2 BLEU above the prior best including ensembles.",
+      "why": "This is the number to remember for the quality claim. In Table 2 it belongs to 'Transformer (big)'.",
+      "concepts": ["evidence-cost"],
+      "confidence": "from-paper",
+      "prompt": "What does 'including ensembles' make this comparison stronger than a single-model comparison?"
+    },
+    {
+      "id": "a05",
+      "page": 1,
+      "anchor": "a new single-model state-of-the-art BLEU score of 41.8 after training for 3.5 days on eight GPUs",
+      "kind": "result",
+      "importance": 2,
+      "title": "Headline result: 41.8 BLEU (EN-FR)",
+      "note": "The English-to-French result is a single model, not an ensemble, and the whole run took 3.5 days on 8 P100 GPUs. Later, page 8 reports 41.0 for the big model in running text, so note the inconsistency before quoting.",
+      "why": "Pairs translation quality with a concrete training budget, which is the paper's second selling point.",
+      "concepts": ["evidence-cost"],
+      "confidence": "from-paper",
+      "prompt": "How can you check whether 41.0 or 41.8 is the intended EN-FR number?"
+    },
+    {
+      "id": "a06",
+      "page": 2,
+      "anchor": "This inherently sequential nature precludes parallelization within training examples",
+      "kind": "method",
+      "importance": 3,
+      "title": "Why recurrence is the bottleneck",
+      "note": "Each hidden state h_t depends on h_{t-1}, so token t cannot be computed until token t-1 is done. That serial chain blocks parallel computation inside a training example.",
+      "why": "This is the causal problem the Transformer solves. Most later efficiency claims trace back to this sentence.",
+      "concepts": ["recurrence", "parallelization"],
+      "confidence": "from-paper",
+      "prompt": "Why does 'sequential' imply 'cannot use all GPU cores at once' for one example?"
+    },
+    {
+      "id": "a07",
+      "page": 2,
+      "anchor": "The fundamental constraint of sequential computation, however, remains.",
+      "kind": "claim",
+      "importance": 2,
+      "title": "Factorization tricks do not fix the core problem",
+      "note": "Earlier work sped up recurrent models with factorization and conditional computation, but the one-step-at-a-time dependency stayed. The paper is arguing that the constraint is structural, not an engineering detail.",
+      "why": "Helps you see why the authors did not just optimize an RNN and instead removed recurrence.",
+      "concepts": ["recurrence"],
+      "confidence": "from-paper",
+      "prompt": "What is the difference between making recurrence faster and removing recurrence?"
+    },
+    {
+      "id": "a08",
+      "page": 2,
+      "anchor": "Self-attention, sometimes called intra-attention is an attention mechanism relating different positions of a single sequence in order to compute a representation of the sequence.",
+      "kind": "term",
+      "importance": 3,
+      "title": "Definition: self-attention",
+      "note": "Self-attention compares positions within one sequence. Unlike cross-attention, the queries, keys, and values all come from that same sequence, so each token can update itself using every other token.",
+      "why": "This is the operation the encoder and decoder are built from. If you can explain this one sentence, section 3 is mostly detail.",
+      "concepts": ["self-attention"],
+      "confidence": "from-paper",
+      "prompt": "In a sentence, what information does one token collect from the other tokens?"
+    },
+    {
+      "id": "a09",
+      "page": 2,
+      "anchor": "the Transformer, a model architecture eschewing recurrence and instead relying entirely on an attention mechanism to draw global dependencies between input and output.",
+      "kind": "claim",
+      "importance": 2,
+      "title": "Global dependencies in one hop",
+      "note": "Instead of passing information along a chain of hidden states, attention can connect any input position to any output position directly. 'Global' means no distance penalty baked into the architecture.",
+      "why": "Connects the architecture change to the long-range dependency argument later in section 4.",
+      "concepts": ["attention", "self-attention"],
+      "confidence": "from-paper",
+      "prompt": "In an RNN, how many steps does information travel from token 1 to token 50? In self-attention?"
+    },
+    {
+      "id": "a10",
+      "page": 2,
+      "anchor": "In the Transformer this is reduced to a constant number of operations",
+      "kind": "claim",
+      "importance": 3,
+      "title": "Path length becomes constant",
+      "note": "Convolutional models need operations growing with distance to relate two distant positions. Self-attention relates any two positions with a constant number of operations per layer, at the cost of averaging over positions.",
+      "why": "This is the 'why it is easier to learn long-range dependencies' argument in one line. Multi-head attention is introduced partly to recover the resolution lost to averaging.",
+      "concepts": ["self-attention", "multi-head"],
+      "confidence": "from-paper",
+      "prompt": "What is the tradeoff the paper names for this constant path length?"
+    },
+    {
+      "id": "a11",
+      "page": 3,
+      "anchor": "The encoder is composed of a stack of N = 6 identical layers.",
+      "kind": "context",
+      "importance": 2,
+      "title": "Encoder: six identical layers",
+      "note": "Each encoder layer has two sub-layers: multi-head self-attention, then a position-wise feed-forward network. Both use a residual connection followed by layer normalization.",
+      "why": "Gives you the structural skeleton: attention mixes information across positions; the feed-forward network transforms each position separately.",
+      "concepts": ["encoder-decoder", "self-attention"],
+      "confidence": "from-paper",
+      "prompt": "Which sub-layer lets positions talk to each other, and which processes each position alone?"
+    },
+    {
+      "id": "a12",
+      "page": 3,
+      "anchor": "An attention function can be described as mapping a query and a set of key-value pairs to an output, where the query, keys, values, and output are all vectors.",
+      "kind": "term",
+      "importance": 3,
+      "title": "Definition: query, key, value",
+      "note": "Think of a soft dictionary lookup. The query is what you are looking for; each key is a label to compare against; each value is the content you retrieve. The output is a weighted average of values, weighted by query-key compatibility.",
+      "why": "This sentence is the mental model for every attention formula and figure in the paper.",
+      "concepts": ["attention"],
+      "confidence": "from-paper",
+      "prompt": "In a soft dictionary, why is the output a weighted sum instead of one hard lookup?"
+    },
+    {
+      "id": "a13",
+      "page": 4,
+      "anchor": "We call our particular attention \"Scaled Dot-Product Attention\"",
+      "kind": "term",
+      "importance": 3,
+      "title": "The mechanism: scaled dot-product attention",
+      "note": "Queries and keys (dimension d_k) produce dot-product scores. Divide by sqrt(d_k), apply softmax to get weights, then take the weighted sum of values (dimension d_v). In matrix form: softmax(QK^T / sqrt(d_k)) V.",
+      "why": "This is the single most important formula in the paper. The next two notes explain why each piece exists.",
+      "concepts": ["scaled-dot-product", "attention"],
+      "confidence": "from-paper",
+      "prompt": "What are the three steps: score, normalize, mix?"
+    },
+    {
+      "id": "a14",
+      "page": 4,
+      "anchor": "dot-product attention is much faster and more space-efficient in practice, since it can be implemented using highly optimized matrix multiplication code.",
+      "kind": "method",
+      "importance": 2,
+      "title": "Why dot-product instead of additive attention",
+      "note": "Additive attention uses a small feed-forward network to score query-key pairs. Dot-product attention is just matrix multiplication, which runs on optimized GPU kernels, so it is faster and lighter in practice.",
+      "why": "Hardware practicality is part of the argument, not just theoretical complexity.",
+      "concepts": ["scaled-dot-product", "parallelization"],
+      "confidence": "from-paper",
+      "prompt": "Which operation maps naturally onto fast GPU matrix-multiply libraries?"
+    },
+    {
+      "id": "a15",
+      "page": 4,
+      "anchor": "We suspect that for large values of d k , the dot products grow large in magnitude, pushing the softmax function into regions where it has extremely small gradients",
+      "kind": "method",
+      "importance": 3,
+      "title": "Why divide by sqrt(d_k)?",
+      "note": "With larger key dimensions, dot products tend to have larger variance. Large scores make softmax saturate (one weight near 1), where gradients become tiny and learning stalls. Scaling keeps scores in a healthier range.",
+      "why": "Explains the 'scaled' in scaled dot-product attention, not just what the formula is.",
+      "concepts": ["scaled-dot-product"],
+      "confidence": "from-paper",
+      "prompt": "What goes wrong with softmax gradients when the input scores are very large?"
+    },
+    {
+      "id": "a16",
+      "page": 5,
+      "anchor": "Multi-head attention allows the model to jointly attend to information from different representation subspaces at different positions.",
+      "kind": "claim",
+      "importance": 3,
+      "title": "Why multiple heads?",
+      "note": "A single attention average blends all relationships together. Multiple heads run attention h times in parallel with different learned projections, so one head can track syntax while another tracks a different relation, then the outputs are concatenated and projected.",
+      "why": "This is the answer to 'why not one big attention layer?' and a favourite exam question.",
+      "concepts": ["multi-head", "self-attention"],
+      "confidence": "from-paper",
+      "prompt": "What does averaging with a single head inhibit?"
+    },
+    {
+      "id": "a17",
+      "page": 5,
+      "anchor": "In this work we employ h = 8 parallel attention layers, or heads.",
+      "kind": "context",
+      "importance": 2,
+      "title": "Base model uses 8 heads",
+      "note": "With d_model = 512 and h = 8, each head works in 64 dimensions (d_k = d_v = 64). Total cost is similar to one full-width head.",
+      "why": "Makes the multi-head idea concrete and explains why it is not 8x more expensive.",
+      "concepts": ["multi-head"],
+      "confidence": "from-paper",
+      "prompt": "If d_model is 512 and there are 8 heads, what dimension does each head use?"
+    },
+    {
+      "id": "a18",
+      "page": 5,
+      "anchor": "In \"encoder-decoder attention\" layers, the queries come from the previous decoder layer, and the memory keys and values come from the output of the encoder.",
+      "kind": "method",
+      "importance": 3,
+      "title": "Cross-attention: who asks, who answers?",
+      "note": "The decoder asks (queries) and the encoder's output answers (keys and values). That lets every decoder position look over the entire input sequence while generating.",
+      "why": "People often confuse the three attention uses. This is the 'connect encoder to decoder' one.",
+      "concepts": ["encoder-decoder", "attention", "multi-head"],
+      "confidence": "from-paper",
+      "prompt": "In cross-attention, where do Q, K, and V each come from?"
+    },
+    {
+      "id": "a19",
+      "page": 5,
+      "anchor": "self-attention layers in the decoder allow each position in the decoder to attend to all positions in the decoder up to and including that position",
+      "kind": "caveat",
+      "importance": 2,
+      "title": "Decoder attention must look only backward",
+      "note": "During training the decoder must not peek at future tokens. Its self-attention is masked so position i can only attend to positions <= i; combined with the one-position embedding offset, this preserves the autoregressive property.",
+      "why": "Without masking, next-token prediction would be trivial cheating and generation would break.",
+      "concepts": ["masking", "encoder-decoder"],
+      "confidence": "from-paper",
+      "prompt": "What would go wrong if a decoder position could attend to tokens to its right during training?"
+    },
+    {
+      "id": "a20",
+      "page": 5,
+      "anchor": "we share the same weight matrix between the two embedding layers and the pre-softmax linear transformation",
+      "kind": "context",
+      "importance": 1,
+      "title": "Weight tying",
+      "note": "The input embedding, output embedding, and pre-softmax projection reuse one weight matrix. This saves parameters and lets the model share a token geometry between reading and writing.",
+      "why": "A small design choice worth recognizing; it is common in later language models too.",
+      "concepts": ["encoder-decoder"],
+      "confidence": "from-paper",
+      "prompt": "Which three layers share weights, and what is the benefit?"
+    },
+    {
+      "id": "a21",
+      "page": 6,
+      "anchor": "Since our model contains no recurrence and no convolution, in order for the model to make use of the order of the sequence, we must inject some information about the relative or absolute position of the tokens in the sequence.",
+      "kind": "term",
+      "importance": 3,
+      "title": "Why positional encoding is necessary",
+      "note": "Attention treats the input as a set: without extra signal, reordering tokens would not change the result. Positional encodings are vectors added to token embeddings so order is available.",
+      "why": "This is the direct consequence of removing recurrence. If you remember one limitation of pure attention, remember permutation invariance.",
+      "concepts": ["positional-encoding"],
+      "confidence": "from-paper",
+      "prompt": "What would the Transformer fail to represent if you omitted positional encodings?"
+    },
+    {
+      "id": "a22",
+      "page": 6,
+      "anchor": "we use sine and cosine functions of different frequencies",
+      "kind": "method",
+      "importance": 2,
+      "title": "Sinusoidal positional encodings",
+      "note": "Each dimension is a sinusoid with a different wavelength, in a geometric progression. The authors hypothesized this lets the model learn relative positions because PE(pos+k) is a linear function of PE(pos).",
+      "why": "A key detail: they also tested learned positional embeddings and got nearly identical results, so the choice is motivated by possible extrapolation, not a large measured gain.",
+      "concepts": ["positional-encoding"],
+      "confidence": "from-paper",
+      "prompt": "Why did the authors choose sinusoids over learned embeddings?"
+    },
+    {
+      "id": "a23",
+      "page": 6,
+      "anchor": "The shorter these paths between any combination of positions in the input and output sequences, the easier it is to learn long-range dependencies",
+      "kind": "claim",
+      "importance": 2,
+      "title": "The path-length argument",
+      "note": "Learning a long-range dependency is easier when signals do not have to travel through many layers/steps. Self-attention gives a constant path length between any two positions, versus paths that grow with sequence length for recurrent layers.",
+      "why": "Ties section 4's desiderata to the architecture; read Table 1 alongside this sentence.",
+      "concepts": ["self-attention", "recurrence", "evidence-cost"],
+      "confidence": "from-paper",
+      "prompt": "What does Table 1 say about maximum path length for self-attention versus recurrent layers?"
+    },
+    {
+      "id": "a24",
+      "page": 7,
+      "anchor": "We trained the base models for a total of 100,000 steps or 12 hours.",
+      "kind": "result",
+      "importance": 2,
+      "title": "Training cost: 12 hours for the base model",
+      "note": "On one machine with 8 NVIDIA P100 GPUs, base models ran 100,000 steps in about 12 hours. Big models ran 300,000 steps in 3.5 days.",
+      "why": "Makes the efficiency claim concrete: compare with prior models' training cost in Table 2.",
+      "concepts": ["evidence-cost", "parallelization"],
+      "confidence": "from-paper",
+      "prompt": "Which is the base model budget: steps, wall-clock time, or GPU count? All three?"
+    },
+    {
+      "id": "a25",
+      "page": 8,
+      "anchor": "Even our base model surpasses all previously published models and ensembles, at a fraction of the training cost of any of the competitive models.",
+      "kind": "claim",
+      "importance": 2,
+      "title": "The base model already wins",
+      "note": "This is stronger than 'the big model wins': the smaller base Transformer beats prior published models and ensembles while costing much less to train.",
+      "why": "A good claim to check against Table 2; notice 'previously published' and 'at a fraction of the training cost' are both load-bearing.",
+      "concepts": ["evidence-cost"],
+      "confidence": "from-paper",
+      "prompt": "What are the two comparisons packed into this sentence?"
+    },
+    {
+      "id": "a26",
+      "page": 8,
+      "anchor": "our big model achieves a BLEU score of 41 . 0",
+      "kind": "caveat",
+      "importance": 2,
+      "title": "Inconsistency: 41.0 here, 41.8 in the abstract",
+      "note": "The abstract and Table 2 give 41.8 for the big English-to-French model, while this paragraph says 41.0. Both appear in the same arXiv v7 PDF. This is a real ambiguity in the source worth flagging rather than silently smoothing over.",
+      "why": "Shows why evidence-first reading matters: even a famous paper can contain an internal mismatch. Check the table and the abstract before citing a single number.",
+      "concepts": ["evidence-cost"],
+      "confidence": "from-paper",
+      "prompt": "Where else in the paper does 41.8 appear? Where does 41.0 appear?"
+    },
+    {
+      "id": "a27",
+      "page": 9,
+      "anchor": "While single-head attention is 0.9 BLEU worse than the best setting, quality also drops off with too many heads.",
+      "kind": "result",
+      "importance": 2,
+      "title": "Ablation: heads have a sweet spot",
+      "note": "One head is 0.9 BLEU worse than the best setting, but using too many heads also hurts quality. The paper's choice of h=8 sits in that sweet spot.",
+      "why": "A rare case where the authors report a non-monotonic effect; it shows multi-head is not 'more is always better'.",
+      "concepts": ["multi-head", "evidence-cost"],
+      "confidence": "from-paper",
+      "prompt": "What does this sentence imply about the claim 'more heads always help'?"
+    },
+    {
+      "id": "a28",
+      "page": 9,
+      "anchor": "we replace our sinusoidal positional encoding with learned positional embeddings",
+      "kind": "caveat",
+      "importance": 2,
+      "title": "Ablation: learned positions perform nearly the same",
+      "note": "Row (E) of Table 3 swaps sinusoids for learned positional embeddings and gets nearly identical results. So the sinusoidal choice is not the source of the gain; it may help extrapolate to longer sequences.",
+      "why": "Separates a design choice that is theoretically elegant from one that is empirically decisive. The headline gains come from the architecture, not this detail.",
+      "concepts": ["positional-encoding", "evidence-cost"],
+      "confidence": "from-paper",
+      "prompt": "If replacing sinusoids barely changes BLEU, what does that say about how important the specific encoding is?"
+    },
+    {
+      "id": "a29",
+      "page": 9,
+      "anchor": "we performed experiments on English constituency parsing.",
+      "kind": "context",
+      "importance": 1,
+      "title": "Transfer test: constituency parsing",
+      "note": "The Transformer is also applied to English constituency parsing to check it generalizes beyond translation, with both WSJ-only and semi-supervised settings.",
+      "why": "A modest but useful generalization check; note how much less evidence this gets than translation.",
+      "concepts": ["evidence-cost"],
+      "confidence": "from-paper",
+      "prompt": "Why is parsing a useful but limited generalization test for a translation model?"
+    }
+  ],
+  "figures": [
+    {
+      "id": "fig-attention",
+      "title": "Scaled dot-product attention",
+      "caption": "Score each query against all keys, scale by 1/sqrt(d_k), softmax to weights, then mix the values. The decoder masks future positions before softmax.",
+      "concepts": ["scaled-dot-product", "attention", "masking"],
+      "mermaid": "flowchart TD\n  Q[\"Query Q\"] --> S[\"Q × Kᵀ\"]\n  K[\"Keys K\"] --> S\n  S --> D[\"Scale by 1/√d_k\"]\n  D --> M[\"Softmax (mask future in decoder)\"]\n  M --> W[\"Attention weights\"]\n  V[\"Values V\"] --> O[\"Weighted sum\"]\n  W --> O\n  O --> R[\"Output vectors\"]"
+    },
+    {
+      "id": "fig-architecture",
+      "title": "The Transformer stack",
+      "caption": "Encoder and decoder each repeat six layers. Encoder memory supplies keys and values to decoder cross-attention; decoder self-attention is masked.",
+      "concepts": ["encoder-decoder", "multi-head", "self-attention"],
+      "mermaid": "flowchart TB\n  subgraph ENC[\"Encoder × 6\"]\n    EA[\"Multi-head self-attention\"] --> EAN[\"Add & Norm\"] --> EFF[\"Feed-forward\"] --> EFN[\"Add & Norm\"]\n  end\n  subgraph DEC[\"Decoder × 6\"]\n    DM[\"Masked multi-head self-attention\"] --> DAN[\"Add & Norm\"] --> DCA[\"Cross-attention: Q from decoder, K/V from encoder\"] --> DCN[\"Add & Norm\"] --> DFF[\"Feed-forward\"] --> DFN[\"Add & Norm\"]\n  end\n  ENC -->|\"encoder memory\"| DCA\n  DEC --> OUT[\"Linear → Softmax → next token\"]"
+    },
+    {
+      "id": "fig-concepts",
+      "title": "Argument in one diagram",
+      "caption": "The paper's causal chain: recurrence blocks parallel training; attention removes that block; multi-head, masking, and positional encoding make attention practical inside an encoder-decoder; results and ablations back the claim.",
+      "concepts": ["recurrence", "attention", "parallelization", "evidence-cost"],
+      "mermaid": "flowchart LR\n  A[\"Recurrence: one step at a time\"] -->|\"blocks\"| B[\"Parallel training\"]\n  C[\"Self-attention: all pairs, one hop\"] -->|\"removes bottleneck\"| B\n  C --> D[\"Scaled dot-product\"]\n  D --> E[\"Multi-head: several subspaces\"]\n  F[\"Positional encoding: inject order\"] --> C\n  G[\"Masking: no peeking ahead\"] --> C\n  E --> H[\"Evidence: BLEU + lower training cost\"]"
+    }
+  ],
+  "animations": [
+    {
+      "id": "anim-attention",
+      "title": "How one query attends to the sequence",
+      "caption": "Pick the query word 'it'. Each word's bar is its attention weight; the output is a weighted blend, not a copy of one word.",
+      "kind": "attention-flow",
+      "concepts": ["attention", "self-attention", "scaled-dot-product"]
+    }
+  ],
+  "quiz": [
+    {
+      "id": "q1",
+      "concept": "recurrence",
+      "question": "Why do recurrent models limit parallel training across sequence positions?",
+      "options": [
+        "Each hidden state depends on the previous hidden state, so positions must be computed in order.",
+        "Recurrent models cannot use GPUs.",
+        "Their embeddings are too large to fit in memory.",
+        "They only work for short sentences."
+      ],
+      "answer": 0,
+      "explanation": "The paper's phrase is 'inherently sequential nature': h_t depends on h_{t-1}, so token t waits for token t-1. That blocks parallelization inside a training example.",
+      "difficulty": "core"
+    },
+    {
+      "id": "q2",
+      "concept": "scaled-dot-product",
+      "question": "What problem does dividing by sqrt(d_k) address?",
+      "options": [
+        "It makes the attention weights sum to 2 instead of 1.",
+        "It shrinks the number of parameters in each head.",
+        "For large d_k, large dot products can push softmax into regions with extremely small gradients.",
+        "It prevents the decoder from attending to future tokens."
+      ],
+      "answer": 2,
+      "explanation": "Scaling keeps logits in a range where softmax gradients stay useful. Masking, not scaling, prevents peeking into the future.",
+      "difficulty": "core"
+    },
+    {
+      "id": "q3",
+      "concept": "multi-head",
+      "question": "What is the main reason to use multiple attention heads instead of one?",
+      "options": [
+        "Multiple heads strictly increase the BLEU score in every ablation.",
+        "Heads let the model jointly attend to information from different representation subspaces at different positions.",
+        "Each head processes a different sentence in the batch.",
+        "It removes the need for positional encodings."
+      ],
+      "answer": 1,
+      "explanation": "Each head has its own learned projections, so several relationships can be tracked in parallel; the outputs are concatenated and projected. The ablation shows a sweet spot, not 'more is always better'.",
+      "difficulty": "core"
+    },
+    {
+      "id": "q4",
+      "concept": "positional-encoding",
+      "question": "Why does the Transformer need positional encodings?",
+      "options": [
+        "Because attention is O(n^2) and positional encodings reduce the cost.",
+        "Because the decoder needs to know when to stop generating.",
+        "Because without recurrence or convolution, nothing else tells the model token order.",
+        "Because learned embeddings cannot represent word meaning."
+      ],
+      "answer": 2,
+      "explanation": "Attention alone treats the sequence as an unordered set. Positional encodings inject order; the paper uses sinusoids, though learned embeddings performed nearly identically.",
+      "difficulty": "core"
+    },
+    {
+      "id": "q5",
+      "concept": "masking",
+      "question": "What does masking do in decoder self-attention?",
+      "options": [
+        "It hides padding tokens from the loss function.",
+        "It sets scores for future positions to -infinity before softmax so position i only sees positions <= i.",
+        "It zeroes out attention heads that perform poorly.",
+        "It prevents the encoder from attending to the decoder."
+      ],
+      "answer": 1,
+      "explanation": "Masking preserves the autoregressive property: predictions for position i may depend only on known outputs at positions less than i.",
+      "difficulty": "core"
+    },
+    {
+      "id": "q6",
+      "concept": "evidence-cost",
+      "question": "What did the ablation replacing sinusoidal positional encodings with learned positional embeddings show?",
+      "options": [
+        "Learned embeddings improved BLEU by more than 2 points.",
+        "Sinusoids are the main source of the Transformer's gain.",
+        "The two produced nearly identical results on the task.",
+        "The model failed to converge without sinusoids."
+      ],
+      "answer": 2,
+      "explanation": "Row (E) of Table 3 reports nearly identical results. The authors chose sinusoids partly because they may extrapolate to longer sequences, not because learned embeddings failed.",
+      "difficulty": "core"
+    },
+    {
+      "id": "q7",
+      "concept": "encoder-decoder",
+      "question": "In encoder-decoder attention (cross-attention), where do queries, keys, and values come from?",
+      "options": [
+        "Queries from the decoder; keys and values from the encoder output.",
+        "Queries, keys, and values all from the encoder input.",
+        "Queries from the encoder; keys and values from the decoder output.",
+        "All three come from the previous decoder layer."
+      ],
+      "answer": 0,
+      "explanation": "The decoder asks (queries) and the encoder memory answers (keys and values), which lets every decoder position attend over the whole input sequence.",
+      "difficulty": "core"
+    },
+    {
+      "id": "q8",
+      "concept": "scaled-dot-product",
+      "question": "Which matrix expression matches scaled dot-product attention?",
+      "options": [
+        "softmax(QK^T) + V",
+        "softmax(QK^T / sqrt(d_k)) V",
+        "softmax(Q + K + V)",
+        "QK^T V / d_k"
+      ],
+      "answer": 1,
+      "explanation": "Score with QK^T, scale by sqrt(d_k), softmax the scores into weights, then multiply by V so each output is a weighted mixture of values.",
+      "difficulty": "core"
+    }
+  ]
+}

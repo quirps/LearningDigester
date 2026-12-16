@@ -77,6 +77,7 @@ import {
   makeSourceDigest,
   type SourceLink,
 } from "./lib/sources";
+import { markPanelHintSeen, panelHintSeen, trackUx } from "./lib/ux";
 
 const DEFAULT_DIGEST_URL = "/digests/attention-is-all-you-need.json";
 const DEFAULT_PDF_URL = "/papers/attention-is-all-you-need.pdf";
@@ -125,6 +126,7 @@ interface ViewPrefs {
   showAnnotations: boolean;
   sidebarCollapsed: boolean;
   sidebarRatio: number;
+  sidebarWide: boolean;
 }
 
 function loadViewPrefs(): ViewPrefs {
@@ -133,6 +135,7 @@ function loadViewPrefs(): ViewPrefs {
     showAnnotations: true,
     sidebarCollapsed: false,
     sidebarRatio: 0.3,
+    sidebarWide: false,
   };
   try {
     const raw = localStorage.getItem(VIEW_PREFS_KEY);
@@ -145,6 +148,7 @@ function loadViewPrefs(): ViewPrefs {
       showAnnotations: parsed.showAnnotations !== false,
       sidebarCollapsed: Boolean(parsed.sidebarCollapsed ?? parsed.sideCollapsed),
       sidebarRatio: Math.max(0.18, Math.min(0.68, Math.round(ratio * 1000) / 1000)),
+      sidebarWide: Boolean(parsed.sidebarWide),
     };
   } catch {
     return fallback;
@@ -228,10 +232,18 @@ export default function App() {
   const [showAnnotations, setShowAnnotations] = useState(() => loadViewPrefs().showAnnotations);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => loadViewPrefs().sidebarCollapsed);
   const [sidebarRatio, setSidebarRatio] = useState(() => loadViewPrefs().sidebarRatio);
+  const [sidebarWide, setSidebarWide] = useState(() => loadViewPrefs().sidebarWide);
+  const [panelHintVisible, setPanelHintVisible] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [breakpoints, setBreakpoints] = useState<Breakpoint[]>([]);
   const workspaceRef = useRef<HTMLDivElement>(null);
   const resizingRef = useRef<{ left: number; width: number } | null>(null);
+  const resizeMovedRef = useRef(false);
+  const latestRatioRef = useRef(sidebarRatio);
+  const smallResizeCountRef = useRef(0);
+  const wheelZoomTsRef = useRef(0);
+  const panelCursorZoomRef = useRef(0);
+  const panelHintTimerRef = useRef<number | null>(null);
   const liveScrollTopRef = useRef(0);
   const scrollPersistTimerRef = useRef<number | null>(null);
   const placeStoreRef = useRef<Record<string, PlaceSnapshot>>({});
@@ -466,28 +478,63 @@ export default function App() {
           showAnnotations,
           sidebarCollapsed,
           sidebarRatio,
+          sidebarWide,
         } satisfies ViewPrefs),
       );
     } catch {
       // View preferences are non-critical.
     }
-  }, [readerZoom, showAnnotations, sidebarCollapsed, sidebarRatio]);
+  }, [readerZoom, showAnnotations, sidebarCollapsed, sidebarRatio, sidebarWide]);
 
-  function changeZoom(delta: number) {
+  function changeZoom(delta: number, source: "button" | "key" | "wheel" = "button") {
     setReaderZoom((prev) => Math.max(0.5, Math.min(2.2, Math.round((prev + delta) * 100) / 100)));
+    trackUx(source === "key" ? "zoom_key" : source === "wheel" ? "zoom_wheel" : "zoom_button", delta > 0 ? "in" : "out");
+  }
+
+  function resetZoom(source: "button" | "key" = "button") {
+    setReaderZoom(1);
+    trackUx(source === "key" ? "zoom_reset_key" : "zoom_reset_button");
   }
 
   function toggleAnnotations() {
     setShowAnnotations((prev) => !prev);
+    trackUx("annotations_toggle");
   }
 
   function toggleSidebar() {
-    setSidebarCollapsed((prev) => !prev);
+    setSidebarCollapsed((prev) => {
+      trackUx(prev ? "panel_expand" : "panel_collapse");
+      return !prev;
+    });
   }
 
   function openSideTab(nextTab: SideTab) {
     setSidebarCollapsed(false);
     setTab(nextTab);
+    trackUx("side_hotlink", nextTab);
+  }
+
+  function showPanelExpandHint() {
+    if (panelHintSeen()) return;
+    markPanelHintSeen();
+    trackUx("panel_hint_shown");
+    setPanelHintVisible(true);
+    if (panelHintTimerRef.current) window.clearTimeout(panelHintTimerRef.current);
+    panelHintTimerRef.current = window.setTimeout(() => setPanelHintVisible(false), 4500);
+  }
+
+  function toggleSidebarWide() {
+    if (sidebarCollapsed) {
+      setSidebarCollapsed(false);
+      setSidebarWide(true);
+      trackUx("panel_double_click_expand");
+      return;
+    }
+    setSidebarWide((prev) => {
+      const next = !prev;
+      trackUx(next ? "panel_double_click_expand" : "panel_double_click_restore");
+      return next;
+    });
   }
 
   function handleResizePointerDown(event: React.PointerEvent<HTMLDivElement>) {
@@ -496,6 +543,7 @@ export default function App() {
     const rect = workspaceRef.current?.getBoundingClientRect();
     if (!rect) return;
     resizingRef.current = { left: rect.left, width: rect.width };
+    resizeMovedRef.current = false;
     (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
   }
 
@@ -505,8 +553,14 @@ export default function App() {
     const raw = (info.left + info.width - event.clientX) / info.width;
     const minSidebar = Math.min(0.5, 280 / info.width);
     const minReader = Math.min(0.5, 340 / info.width);
-    const next = Math.max(minSidebar, Math.min(1 - minReader, raw));
-    setSidebarRatio(Math.round(next * 1000) / 1000);
+    const next = Math.round(Math.max(minSidebar, Math.min(1 - minReader, raw)) * 1000) / 1000;
+    resizeMovedRef.current = true;
+    latestRatioRef.current = next;
+    if (sidebarWide) {
+      setSidebarWide(false);
+      trackUx("panel_resize_from_wide");
+    }
+    setSidebarRatio(next);
   }
 
   function handleResizePointerUp(event: React.PointerEvent<HTMLDivElement>) {
@@ -516,6 +570,16 @@ export default function App() {
       (event.currentTarget as HTMLElement).releasePointerCapture(event.pointerId);
     } catch {
       // ignore
+    }
+    if (resizeMovedRef.current) {
+      resizeMovedRef.current = false;
+      const finalRatio = latestRatioRef.current;
+      trackUx("panel_resize", `${Math.round(finalRatio * 100)}%`);
+      if (finalRatio < 0.34) {
+        smallResizeCountRef.current += 1;
+        trackUx("panel_resize_small", `count=${smallResizeCountRef.current},ratio=${finalRatio}`);
+        showPanelExpandHint();
+      }
     }
   }
 
@@ -559,6 +623,7 @@ export default function App() {
       try {
         await window.__TAURI_INTERNALS__.invoke("set_fullscreen", { enabled: next });
         setIsFullscreen(next);
+        trackUx("fullscreen", next ? "on" : "off");
         return;
       } catch {
         // Fall back to browser fullscreen.
@@ -598,13 +663,13 @@ export default function App() {
       if (event.ctrlKey || event.metaKey) {
         if (event.key === "+" || event.key === "=" || event.code === "Equal" || event.code === "NumpadAdd") {
           event.preventDefault();
-          changeZoom(0.1);
+          changeZoom(0.1, "key");
         } else if (event.key === "-" || event.key === "_" || event.code === "Minus" || event.code === "NumpadSubtract") {
           event.preventDefault();
-          changeZoom(-0.1);
+          changeZoom(-0.1, "key");
         } else if (event.key === "0" || event.code === "Digit0" || event.code === "Numpad0") {
           event.preventDefault();
-          setReaderZoom(1);
+          resetZoom("key");
         }
       }
     };
@@ -612,6 +677,26 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isFullscreen]);
+
+  useEffect(() => {
+    const onWheel = (event: WheelEvent) => {
+      if (!(event.ctrlKey || event.metaKey)) return;
+      event.preventDefault();
+      const now = performance.now();
+      if (now - wheelZoomTsRef.current < 60) return;
+      wheelZoomTsRef.current = now;
+      changeZoom(event.deltaY < 0 ? 0.1 : -0.1, "wheel");
+    };
+    window.addEventListener("wheel", onWheel, { passive: false });
+    return () => window.removeEventListener("wheel", onWheel);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (panelHintTimerRef.current) window.clearTimeout(panelHintTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (!digest || !activeMeta || !session) return;
@@ -1139,10 +1224,11 @@ export default function App() {
   const sourceLoading = readerView.kind === "source" && !currentSourceTab?.pdfUrl && !currentSourceTab?.error;
   const sourceError = readerView.kind === "source" ? currentSourceTab?.error : undefined;
   const keyMissing = !canCallModel(llmSettings, serverStatus);
+  const effectiveSidebarRatio = sidebarWide ? Math.max(0.68, sidebarRatio) : sidebarRatio;
   const workspaceStyle = sidebarCollapsed
     ? { gridTemplateColumns: "minmax(0, 1fr)" }
     : {
-        gridTemplateColumns: `minmax(0, ${(1 - sidebarRatio).toFixed(3)}fr) 8px minmax(280px, ${sidebarRatio.toFixed(3)}fr)`,
+        gridTemplateColumns: `minmax(0, ${(1 - effectiveSidebarRatio).toFixed(3)}fr) 8px minmax(280px, ${effectiveSidebarRatio.toFixed(3)}fr)`,
       };
 
   return (
@@ -1201,6 +1287,20 @@ export default function App() {
         </div>
       )}
 
+      {panelHintVisible && (
+        <div className="hint-flash" role="status">
+          <span>Double-click the panel to expand it</span>
+          <button
+            type="button"
+            className="hint-flash-close"
+            aria-label="Dismiss hint"
+            onClick={() => setPanelHintVisible(false)}
+          >
+            <X size={13} />
+          </button>
+        </div>
+      )}
+
       <div
         ref={workspaceRef}
         className={`workspace${sidebarCollapsed ? " is-side-collapsed" : ""}`}
@@ -1233,13 +1333,13 @@ export default function App() {
                 <button type="button" title="Zoom out (Ctrl+-)" aria-label="Zoom out" onClick={() => changeZoom(-0.1)}>
                   <ZoomOut size={14} />
                 </button>
-                <button type="button" className="zoom-value" title="Reset zoom (Ctrl+0)" onClick={() => setReaderZoom(1)}>
+                <button type="button" className="zoom-value" title="Reset zoom (Ctrl+0)" onClick={() => resetZoom()}>
                   {Math.round(readerZoom * 100)}%
                 </button>
                 <button type="button" title="Zoom in (Ctrl++)" aria-label="Zoom in" onClick={() => changeZoom(0.1)}>
                   <ZoomIn size={14} />
                 </button>
-                <button type="button" title="Reset zoom (Ctrl+0)" aria-label="Reset zoom" onClick={() => setReaderZoom(1)}>
+                <button type="button" title="Reset zoom (Ctrl+0)" aria-label="Reset zoom" onClick={() => resetZoom()}>
                   <RotateCcw size={13} />
                 </button>
               </div>
@@ -1349,7 +1449,7 @@ export default function App() {
             onPointerMove={handleResizePointerMove}
             onPointerUp={handleResizePointerUp}
             onPointerCancel={handleResizePointerUp}
-            onDoubleClick={toggleSidebar}
+            onDoubleClick={toggleSidebarWide}
           >
             <span className="pane-resizer-grip" />
           </div>
@@ -1368,7 +1468,10 @@ export default function App() {
           session={session}
           memoryPrompt={memoryPrompt}
           coachRequest={coachRequest}
-          onTabChange={setTab}
+          onTabChange={(nextTab) => {
+            setTab(nextTab);
+            trackUx("tab_change", nextTab);
+          }}
           onSelectAnnotation={handleSelectAnnotation}
           onSelectConcept={handleSelectConcept}
           onAnswer={handleAnswer}
@@ -1386,6 +1489,7 @@ export default function App() {
           onCompleteNode={handleCompleteNode}
           onQuizResult={handleQuizResult}
           onBreakpoints={handleBreakpoints}
+          onExpand={toggleSidebarWide}
         />
       </div>
 

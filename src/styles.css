@@ -4479,6 +4479,44 @@ textarea:focus-visible,
   box-shadow: inset 0 -2px 0 var(--hl-line), 0 0 0 1px rgba(190, 24, 93, 0.35);
 }
 
+.hint-flash {
+  position: fixed;
+  left: 50%;
+  bottom: 26px;
+  z-index: 220;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  border: 1px solid #b8cfe0;
+  border-radius: 10px;
+  background: var(--accent-soft);
+  color: var(--accent-2);
+  font-size: 12px;
+  font-weight: 600;
+  box-shadow: var(--shadow-md);
+  transform: translateX(-50%);
+  animation: card-in 0.14s ease-out;
+}
+
+.hint-flash-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.hint-flash-close:hover {
+  background: rgba(31, 95, 139, 0.12);
+}
+
 /* ---------- Reader view controls: zoom, annotations, collapse, fullscreen ---------- */
 
 .icon-btn.is-on {

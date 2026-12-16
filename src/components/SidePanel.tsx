@@ -53,6 +53,7 @@ interface SidePanelProps {
   onCompleteNode: (info: { treeId: string; nodeId: string; label: string; points: number }) => void;
   onQuizResult: (info: { key: string; difficulty: string; correct: boolean; points: number }) => void;
   onBreakpoints?: (breakpoints: Breakpoint[]) => void;
+  onExpand?: () => void;
 }
 
 const TABS: { id: SideTab; label: string; icon: typeof Compass }[] = [
@@ -93,6 +94,7 @@ export function SidePanel({
   onCompleteNode,
   onQuizResult,
   onBreakpoints,
+  onExpand,
 }: SidePanelProps) {
   const [askQuestion, setAskQuestion] = useState("");
   const [ask, setAsk] = useState<AskState | null>(null);
@@ -141,7 +143,15 @@ export function SidePanel({
   const askMatches = activeAnnotation && ask?.forId === activeAnnotation.id ? ask : null;
 
   return (
-    <aside className="side-pane" aria-label="Digest workspace">
+    <aside
+      className="side-pane"
+      aria-label="Digest workspace"
+      onDoubleClick={(event) => {
+        const target = event.target as HTMLElement;
+        if (target.closest("button, textarea, input, select, a")) return;
+        onExpand?.();
+      }}
+    >
       <nav className="side-tabs" role="tablist" aria-label="Views">
         {TABS.map(({ id, label, icon: Icon }) => (
           <button

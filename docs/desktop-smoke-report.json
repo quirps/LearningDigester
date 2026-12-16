@@ -22,8 +22,10 @@
     "desktopFullscreen": "ok",
     "zoom": {
       "widthBefore": 780,
-      "widthZoomed": 858,
+      "widthWheelZoomed": 858,
       "zoomLabel": "110%",
+      "widthWheelBack": 780,
+      "widthKeyZoomed": 858,
       "widthReset": 780
     },
     "annotations": {
@@ -31,10 +33,31 @@
       "marksOff": 0,
       "marksBack": 75
     },
+    "doubleClickWide": {
+      "sideBefore": 430,
+      "sideWide": 974,
+      "sideRestored": 430
+    },
     "split": {
       "sideBefore": 430,
       "sideAfter": 594,
-      "ratioStored": 0.415,
+      "sideSmall": 341,
+      "ratioStored": 0.238,
+      "hintVisible": 1,
+      "uxCounters": {
+        "zoom_wheel": 2,
+        "zoom_key": 1,
+        "zoom_reset_key": 1,
+        "annotations_toggle": 2,
+        "panel_double_click_expand": 1,
+        "panel_double_click_restore": 1,
+        "panel_resize": 2,
+        "panel_resize_small": 1,
+        "panel_hint_shown": 1
+      },
+      "hintSeen": true
+    },
+    "collapseHotlink": {
       "sideHidden": "none",
       "readerFull": 1440,
       "sideReopened": "flex",

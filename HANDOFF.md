@@ -13,16 +13,16 @@ Desktop-only Tauri 2 + React + PDF.js reading app. The entire goal is to underst
 ## Current state (verified)
 
 ### Layout / UX controls
-- **Double-arrow topbar button** opens/collapses the side panel.
-- **Draggable splitter** (`.pane-resizer`, 8px) sets the sidebar ratio when both panes are open; persisted in `ld.viewprefs.v1` (`sidebarRatio`), clamped to keep a usable reader/sidebar.
-- **Double-click the side panel** (non-button area) toggles it to majority width (`>=68%`) and back to the manual ratio. Verified 430px -> 974px -> 430px.
-- **First-time resize hint:** dragging the panel small (`ratio < 0.34`) flashes a 4.5s bottom hint "Double-click the panel to expand it" once; dismissal/seen persisted in `ld.ux.v1`.
+- **Double-arrow collapse controls** live on the side-panel tab row (`ChevronsRight`); when collapsed a matching top-right reveal button shows `ChevronsLeft` at the same spot (no topbar side toggle). Collapsed reader spans the full window width.
+- **Double-click reader background** focuses the PDF by collapsing the sidebar; **triple-click** toggles fullscreen. Double-clicking the resizer also focuses the PDF.
+- **Draggable splitter** (`.pane-resizer`, 8px) sets sidebar ratio when both panes are open; persisted in `ld.viewprefs.v1` (`sidebarRatio`). Workspace columns use `clamp(260px, ratio%, calc(100% - 348px))`; drag clamps cleanly with no gap/overflow and ends on pointerup/cancel/lostcapture/blur.
+- **Clarity pass:** removed meta bar, reader hints/mark counts/footer, sidebar-wide/hint flash, verbose tree header/progress/quiz/locked copy, quick-action/feedback clutter; Notes shows only importance/note/why/continuation links.
 - **Reader zoom:** `Ctrl + scroll wheel` forward = zoom in, backward = zoom out; `Ctrl +`, `Ctrl -`, `Ctrl 0` still work; toolbar `- 100% + reset`. Zoom re-renders page width (`780 * zoom`), box/hover coords scale correctly. Verified 780 -> 858 -> 780 via wheel and keys.
 - **Annotations:** `Alt+T` / toolbar eye toggles all overlay marks (canonical + breakpoints). Verified 75 -> 0 -> 75.
 - **Fullscreen:** `F11` / topbar button; Tauri command `set_fullscreen`, browser fallback.
 - **Place persistence:** `ld.places.v1` saves page/scroll/selection/meta immediately on scroll and state changes; restore is instant (no smooth scroll).
 - **Pane hotlinks:** actions call `openSideTab(tab)` to pop the sidebar open on Notes/Coach (mark -> Notes, coach/breakpoint -> Coach).
-- **UX tracking:** `src/lib/ux.ts` stores local counters/events in `ld.ux.v1` (zoom wheel/key/button, annotations toggle, panel resizes/small resizes, double-click expand/restore, hint shown, collapse/expand, side hotlinks, tab changes, fullscreen).
+- **UX tracking:** `src/lib/ux.ts` stores local counters/events in `ld.ux.v1` (zoom wheel/key/button, annotations toggle, panel resizes/small resizes, collapse/expand, reader focus, side hotlinks, tab changes, fullscreen).
 
 ### Reader interaction
 - **Drag-box selection** on any PDF page extracts localized text/region context (works for text/diagrams/charts), with a floating action bar (Ask / Explain / Example / Prereqs / Save / Clear). Single click drops a point pin. `Shift+drag` keeps native text selection.
@@ -31,10 +31,15 @@ Desktop-only Tauri 2 + React + PDF.js reading app. The entire goal is to underst
 
 ### Tree / objective / breakpoints / rewards
 - **Root is fixed** to the corpus objective (`digest.title`), not page/meta/node. Clicking nodes opens sources without changing root. Verified root before/after both `Attention Is All You Need`.
-- **Simple focus schema:** Takeaway / Objective / Connects / Try, with difficulty + weighted points (`easy 0.8x`, `medium 1.2x`, `hard 1.8x`; gap base 10, step base 8).
+- **Minimal focus card:** title + Takeaway + Complete/Source/Coach actions. Nodes with subnodes show a clickable count toggle that collapses/expands descendants.
+- **Importance + resources:** annotation `importance` is a semantic enum (`critical|high|medium|low`); pilot digest annotations also carry curated `resources` links (`https://...`) shown in hover/Notes/Coach and opened via Rust `open_external`. Schema updated in `types.ts`, `scripts/digest.mjs`, `scripts/validate-digest.mjs`, and pilot digest; validator passes.
+- **Clean Coach:** selection-aware prompt includes user memory/preferences/recent history, paper thesis/summary, local context, and exact selected text; page shows focused selection + plain-text answer + continuation links + single bottom follow-up input. Box selection over highlighted text isolates the exact word (`"BLEU"`).
+- **Box capture v2:** uses embedded PDF font metrics for word geometry, scores word coverage in the box, drops partial/edge fragments and weaker lines, trims edge stopwords, shows captured text, and offers candidate targets when uncertain (also shown in Coach). Sloppy multi-line boxes over BLEU now resolve to `"28.4 BLEU"` instead of fragments like `"lelizable 8.4 BLEU the exist"`.
+- **Tree root navigation:** clicking the root objective node from any focused child returns to the main paper tab; root node source is forced to the digest's main paper.
 - **Breakpoint annotations:** `Breakpoint` derived from tree nodes linked to main-paper quotes (`breakpointType`: discussion/calculation/exercise/check). PDF renders `.hl-breakpoint`; hover shows prompt; clicking hotlinks Coach with that prompt. Verified 6 breakpoints on default objective.
 - **Dynamic tree:** positive coach feedback awards points (`got-it` +5, `helped` +3). Completing a node spawns a dynamic `practice-<nodeId>` exercise node (hard, weighted points) positioned off its parent. Verified nodes 7 -> 8 and +12 pts after completion.
-- Tree layout: curved SVG arrows, draggable nodes, pan/zoom/fit, expand/collapse workspace, drill-down subtrees with breadcrumbs; positions saved in `ld.tree.layout.v1.<treeId>`.
+- Tree layout: top-down default layout (fills narrow side panel), curved SVG arrows, draggable nodes, pan/zoom/fit-to-node-bounds, Ctrl+wheel zoom around cursor in the map, expand/collapse workspace, drill-down subtrees with breadcrumbs; positions saved in `ld.tree.layout.v1.<treeId>`.
+- Source deep-link focus highlight is a subtle, borderless, non-interactive locator (no generic hover card); real annotation hover cards stay open while hovered so content is selectable/readable.
 - Optional post-paper tiered quiz (easy/medium/hard, 5/10/15 pts) always available (non-blocking).
 
 ### Side panel tabs (intentionally stripped)
@@ -44,6 +49,7 @@ Only **Tree / Notes / Coach**, default **Tree**. Removed legend, topbar file but
 - Coach panel: 5 quick actions (Explain / Example / Prereq tree / Quiz / Stuck), context line, concise thread, feedback buttons (Helped / Got it / Too basic / Too hard / Still fuzzy).
 - Rust commands in `src-tauri/src/lib.rs`: `chat_completion`, `provider_key_status`, `download_source`, `set_fullscreen`. Keys come from env or local `.env` (gitignored, sourced from opencode auth; never print/commit).
 - Memory in `src/lib/memory.ts` (`ld.memory.v1`, `ld.session.v1.<docId>`): events, concept signals, reflections, paths, rewards (`points`, `completed`, `quiz`). Paths saved for AI tree; local fallback objective path is stable `local-<digestId>-objective`.
+- **Activity / task history log (`src/lib/activity.ts`, `ld.activity.v1`):** local-only structured event stream for app launch/unload, sessions, document/page navigation, zoom/panel/fullscreen UX, annotation hover dwell/pin, box captures (selection/confidence/candidates/refinements), coach task start/complete/error + full chat turns/answers/timing, tree focus/move/zoom/subnodes/grow/complete, source opens/cache/errors, resource link clicks, imports, settings. Capped at 1500 events, clips strings, drops secret-like keys. `summarizeActivity()` computes recurring actions/targets/flows; Settings modal shows event count and exports JSON for pattern/modality analysis. Verified in desktop smoke (`activity` step).
 
 ## Toolchain / build / run
 

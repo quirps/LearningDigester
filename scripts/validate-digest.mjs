@@ -46,12 +46,36 @@ const outOfRangeQuiz = (digest.quiz || []).filter(
   (q) => !Array.isArray(q.options) || q.answer < 0 || q.answer >= q.options.length,
 );
 
+const importanceValues = new Set(["critical", "high", "medium", "low"]);
+const invalidImportance = (digest.annotations || []).filter((a) => !importanceValues.has(a.importance));
+const invalidResources = [];
+for (const a of digest.annotations || []) {
+  if (a.resources === undefined) continue;
+  if (!Array.isArray(a.resources)) {
+    invalidResources.push(`${a.id}:resources-not-array`);
+    continue;
+  }
+  for (const resource of a.resources) {
+    if (
+      !resource ||
+      typeof resource.title !== "string" ||
+      !resource.title.trim() ||
+      typeof resource.url !== "string" ||
+      !/^https?:\/\//i.test(resource.url)
+    ) {
+      invalidResources.push(`${a.id}:${resource?.title ?? "?"}`);
+    }
+  }
+}
+
 console.log(
   JSON.stringify(
     {
       annotations: digest.annotations?.length ?? 0,
       missingAnchors: missing.map((a) => ({ id: a.id, page: a.page, anchor: a.anchor })),
       unknownConcepts: [...unknownConcepts],
+      invalidImportance: invalidImportance.map((a) => ({ id: a.id, importance: a.importance })),
+      invalidResources,
       invalidQuiz: outOfRangeQuiz.map((q) => q.id),
       concepts: digest.concepts?.length ?? 0,
       figures: digest.figures?.length ?? 0,
@@ -62,4 +86,6 @@ console.log(
   ),
 );
 
-if (missing.length || unknownConcepts.size || outOfRangeQuiz.length) process.exit(1);
+if (missing.length || unknownConcepts.size || outOfRangeQuiz.length || invalidImportance.length || invalidResources.length) {
+  process.exit(1);
+}

@@ -9,19 +9,27 @@ export type AnnotationKind =
   | "breakpoint";
 
 export type Confidence = "from-paper" | "inference";
+export type Importance = "critical" | "high" | "medium" | "low";
+
+export interface ResourceLink {
+  title: string;
+  url: string;
+  note?: string;
+}
 
 export interface Annotation {
   id: string;
   page: number;
   anchor: string;
   kind: AnnotationKind;
-  importance: 1 | 2 | 3;
+  importance: Importance;
   title: string;
   note: string;
   why: string;
   concepts: string[];
   confidence: Confidence;
   prompt?: string;
+  resources?: ResourceLink[];
 }
 
 export interface Concept {

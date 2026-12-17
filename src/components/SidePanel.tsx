@@ -1,17 +1,11 @@
-﻿import { useEffect, useState } from "react";
-import { Compass, MessageSquare, Sparkles, X } from "lucide-react";
+﻿import { ChevronsRight, Compass, MessageSquare, Sparkles, X } from "lucide-react";
 import type { Annotation, Breakpoint, Digest, LearningPath, SideTab } from "../types";
 import type { CurrentTextMeta } from "../lib/context";
 import type { SourceLink } from "../lib/sources";
-import { KIND_META } from "../lib/labels";
+import { annotationResources, IMPORTANCE_META, KIND_META, normalizeImportance } from "../lib/labels";
 import type { ReadingProgress } from "../lib/storage";
-import {
-  canCallModel,
-  explainAnnotation,
-  type CoachAction,
-  type LlmSettings,
-  type ServerKeyStatus,
-} from "../lib/llm";
+import { openExternalUrl } from "../lib/links";
+import type { CoachAction, LlmSettings, ServerKeyStatus } from "../lib/llm";
 import type {
   ChatTurn,
   FeedbackOutcome,
@@ -53,7 +47,7 @@ interface SidePanelProps {
   onCompleteNode: (info: { treeId: string; nodeId: string; label: string; points: number }) => void;
   onQuizResult: (info: { key: string; difficulty: string; correct: boolean; points: number }) => void;
   onBreakpoints?: (breakpoints: Breakpoint[]) => void;
-  onExpand?: () => void;
+  onCollapse?: () => void;
 }
 
 const TABS: { id: SideTab; label: string; icon: typeof Compass }[] = [
@@ -61,12 +55,6 @@ const TABS: { id: SideTab; label: string; icon: typeof Compass }[] = [
   { id: "notes", label: "Notes", icon: MessageSquare },
   { id: "coach", label: "Coach", icon: Sparkles },
 ];
-
-interface AskState {
-  forId: string;
-  status: "loading" | "done" | "error";
-  text: string;
-}
 
 export function SidePanel({
   digest,
@@ -94,64 +82,15 @@ export function SidePanel({
   onCompleteNode,
   onQuizResult,
   onBreakpoints,
-  onExpand,
+  onCollapse,
 }: SidePanelProps) {
-  const [askQuestion, setAskQuestion] = useState("");
-  const [ask, setAsk] = useState<AskState | null>(null);
   const activeAnnotation: Annotation | null =
     digest.annotations.find((a) => a.id === activeAnnotationId) ?? null;
-
-  useEffect(() => {
-    setAsk(null);
-    setAskQuestion("");
-  }, [activeAnnotationId]);
-
-  const runAsk = async () => {
-    if (!activeAnnotation) return;
-    if (!canCallModel(llmSettings, serverStatus)) {
-      setAsk({
-        forId: activeAnnotation.id,
-        status: "error",
-        text: "No model key. Open Settings.",
-      });
-      return;
-    }
-    setAsk({ forId: activeAnnotation.id, status: "loading", text: "" });
-    try {
-      const text = await explainAnnotation(
-        llmSettings,
-        {
-          documentTitle: digest.title,
-          quote: activeAnnotation.anchor,
-          note: activeAnnotation.note,
-          why: activeAnnotation.why,
-          question: askQuestion.trim() || "Explain this more clearly with one example.",
-          memoryPrompt,
-        },
-        serverStatus,
-      );
-      setAsk({ forId: activeAnnotation.id, status: "done", text });
-    } catch (err) {
-      setAsk({
-        forId: activeAnnotation.id,
-        status: "error",
-        text: err instanceof Error ? err.message : String(err),
-      });
-    }
-  };
-
-  const askMatches = activeAnnotation && ask?.forId === activeAnnotation.id ? ask : null;
+  const activeImportance = activeAnnotation ? normalizeImportance(activeAnnotation.importance) : null;
+  const resources = activeAnnotation ? annotationResources(activeAnnotation) : [];
 
   return (
-    <aside
-      className="side-pane"
-      aria-label="Digest workspace"
-      onDoubleClick={(event) => {
-        const target = event.target as HTMLElement;
-        if (target.closest("button, textarea, input, select, a")) return;
-        onExpand?.();
-      }}
-    >
+    <aside className="side-pane" aria-label="Digest workspace">
       <nav className="side-tabs" role="tablist" aria-label="Views">
         {TABS.map(({ id, label, icon: Icon }) => (
           <button
@@ -166,9 +105,20 @@ export function SidePanel({
             <span>{label}</span>
           </button>
         ))}
+        {onCollapse && (
+          <button
+            type="button"
+            className="side-collapse-btn"
+            title="Collapse side panel"
+            aria-label="Collapse side panel"
+            onClick={onCollapse}
+          >
+            <ChevronsRight size={16} />
+          </button>
+        )}
       </nav>
 
-      <div className="side-body" role="tabpanel">
+      <div className={`side-body${tab === "coach" ? " side-body-coach" : ""}`} role="tabpanel">
         {tab === "journey" && (
           <JourneyPanel
             digest={digest}
@@ -220,69 +170,57 @@ export function SidePanel({
                     <span className="kind-dot" />
                     {KIND_META[activeAnnotation.kind].label} · p. {activeAnnotation.page}
                   </div>
-                  <button
-                    type="button"
-                    className="icon-btn icon-btn-sm"
-                    aria-label="Unpin note"
-                    onClick={() => onSelectAnnotation(activeAnnotation.id)}
-                  >
-                    <X size={15} />
-                  </button>
+                  <div className="note-head-right">
+                    {activeImportance && (
+                      <span className={`importance-badge importance-${activeImportance}`}>
+                        {IMPORTANCE_META[activeImportance].label}
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      className="icon-btn icon-btn-sm"
+                      aria-label="Unpin note"
+                      onClick={() => onSelectAnnotation(activeAnnotation.id)}
+                    >
+                      <X size={15} />
+                    </button>
+                  </div>
                 </div>
                 <h2>{activeAnnotation.title}</h2>
                 <blockquote>{activeAnnotation.anchor}</blockquote>
-                <div className="note-block">
-                  <p>{activeAnnotation.note}</p>
-                </div>
-                <div className="note-block">
-                  <div className="note-label">Why it matters</div>
-                  <p>{activeAnnotation.why}</p>
-                </div>
-                <div className="note-concepts">
-                  {activeAnnotation.concepts.map((id) => (
-                    <button
-                      key={id}
-                      type="button"
-                      className={`concept-chip concept-chip-btn${selectedConceptId === id ? " is-on" : ""}`}
-                      onClick={() => onSelectConcept(selectedConceptId === id ? null : id)}
-                    >
-                      {digest.concepts.find((c) => c.id === id)?.label ?? id}
-                    </button>
-                  ))}
-                </div>
-                <div className="ask-box">
-                  <div className="ask-row">
-                    <Sparkles size={15} />
-                    <span>Ask</span>
+                <p className="note-body">{activeAnnotation.note}</p>
+                {activeAnnotation.why && (
+                  <p className="note-why">
+                    <span>Why it matters</span>
+                    {activeAnnotation.why}
+                  </p>
+                )}
+                {activeImportance && (
+                  <div className={`importance-hint importance-${activeImportance}`}>
+                    {IMPORTANCE_META[activeImportance].hint}
                   </div>
-                  <textarea
-                    value={askQuestion}
-                    onChange={(event) => setAskQuestion(event.target.value)}
-                    placeholder="Ask about this passage…"
-                    rows={2}
-                  />
-                  <div className="ask-actions">
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-sm"
-                      disabled={askMatches?.status === "loading"}
-                      onClick={() => void runAsk()}
-                    >
-                      <Sparkles size={14} />
-                      {askMatches?.status === "loading" ? "Thinking…" : "Explain"}
-                    </button>
-                    <button type="button" className="btn btn-ghost btn-sm" onClick={onOpenSettings}>
-                      Settings
-                    </button>
+                )}
+                {resources.length > 0 && (
+                  <div className="note-resources">
+                    <div className="note-label">Go deeper</div>
+                    {resources.map((resource) => (
+                      <a
+                        key={resource.url}
+                        className="resource-link"
+                        href={resource.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        onClick={(event) => {
+                          event.preventDefault();
+                          void openExternalUrl(resource.url, { surface: "notes", title: resource.title });
+                        }}
+                      >
+                        <strong>{resource.title}</strong>
+                        {resource.note && <span>{resource.note}</span>}
+                      </a>
+                    ))}
                   </div>
-                  {askMatches && (
-                    <div className={`ask-result ask-${askMatches.status}`}>
-                      {askMatches.status === "loading" && <div className="ask-loading">Thinking…</div>}
-                      {askMatches.status === "error" && <div>{askMatches.text}</div>}
-                      {askMatches.status === "done" && <div className="ask-text">{askMatches.text}</div>}
-                    </div>
-                  )}
-                </div>
+                )}
               </article>
             ) : (
               <div className="notes-empty">

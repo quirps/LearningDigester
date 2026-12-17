@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { Brain, Lightbulb, Route, Sparkles, ThumbsDown, ThumbsUp, Wand2 } from "lucide-react";
-import type { Annotation, Digest, LearningPath } from "../types";
+import { ArrowUp, ExternalLink, Sparkles } from "lucide-react";
+import type { Annotation, Digest, LearningPath, ResourceLink } from "../types";
 import type { CurrentTextMeta } from "../lib/context";
 import { metaTagText, shortenText } from "../lib/context";
+import { annotationResources } from "../lib/labels";
+import { openExternalUrl } from "../lib/links";
+import { logActivity } from "../lib/activity";
 import {
   askCoach,
   buildLearningPath,
@@ -37,24 +40,32 @@ interface CoachPanelProps {
   onPath: (path: LearningPath) => void;
 }
 
-const QUICK_ACTIONS: { action: CoachAction; label: string; icon: typeof Sparkles }[] = [
-  { action: "explain", label: "Explain", icon: Wand2 },
-  { action: "example", label: "Example", icon: Lightbulb },
-  { action: "prereq", label: "Prereq tree", icon: Route },
-  { action: "quiz", label: "Quiz", icon: Sparkles },
-  { action: "confused", label: "Stuck", icon: Brain },
-];
-
-const FEEDBACK_OPTIONS: { outcome: FeedbackOutcome; label: string; icon?: typeof ThumbsUp; tone: string }[] = [
-  { outcome: "helped", label: "Helped", icon: ThumbsUp, tone: "good" },
-  { outcome: "got-it", label: "Got it", icon: Sparkles, tone: "good" },
-  { outcome: "too-basic", label: "Too basic", tone: "warn" },
-  { outcome: "too-hard", label: "Too hard", tone: "warn" },
-  { outcome: "confused", label: "Still fuzzy", icon: ThumbsDown, tone: "bad" },
-];
-
 function uid(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+function resourcesForMeta(digest: Digest, meta: CurrentTextMeta, activeAnnotation: Annotation | null): ResourceLink[] {
+  const seen = new Set<string>();
+  const out: ResourceLink[] = [];
+  const add = (resource: ResourceLink) => {
+    if (!resource.url || seen.has(resource.url)) return;
+    seen.add(resource.url);
+    out.push(resource);
+  };
+  if (activeAnnotation && activeAnnotation.id === meta.annotationId) {
+    annotationResources(activeAnnotation).forEach(add);
+  }
+  const needle = meta.selection.trim().toLowerCase();
+  if (needle.length >= 2) {
+    for (const annotation of digest.annotations) {
+      const hay = `${annotation.anchor} ${annotation.title}`.toLowerCase();
+      if (hay.includes(needle) || (annotation.anchor.length >= 4 && needle.includes(annotation.anchor.toLowerCase()))) {
+        annotationResources(annotation).forEach(add);
+      }
+      if (out.length >= 3) break;
+    }
+  }
+  return out.slice(0, 3);
 }
 
 export function CoachPanel({
@@ -64,46 +75,80 @@ export function CoachPanel({
   settings,
   serverStatus,
   memoryPrompt,
-  session,
   request,
   onOpenSettings,
   onAskStart,
   onTurn,
-  onFeedback,
   onPath,
 }: CoachPanelProps) {
   const [question, setQuestion] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
-  const [answeredMeta, setAnsweredMeta] = useState<CurrentTextMeta>(meta);
-  const [feedbackByTurn, setFeedbackByTurn] = useState<Record<string, FeedbackOutcome>>({});
-  const [lastAssistantId, setLastAssistantId] = useState<string | null>(null);
+  const [thread, setThread] = useState<ChatTurn[]>([]);
+  const [focusMeta, setFocusMeta] = useState<CurrentTextMeta>(meta);
+  const [focusAnnotation, setFocusAnnotation] = useState<Annotation | null>(activeAnnotation);
+  const [focusAction, setFocusAction] = useState<CoachAction>("explain");
+  const [answered, setAnswered] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const endRef = useRef<HTMLDivElement>(null);
   const lastNonce = useRef<number>(-1);
   const modelReady = canCallModel(settings, serverStatus);
-  const turns = session.recentTurns;
 
   useEffect(() => {
     if (!request || request.nonce === lastNonce.current) return;
     lastNonce.current = request.nonce;
+    setError("");
+    setThread([]);
+    setAnswered(false);
+    setFocusMeta(request.meta);
+    setFocusAction(request.action);
+    const requestAnnotation =
+      activeAnnotation && activeAnnotation.id === request.meta.annotationId ? activeAnnotation : null;
+    setFocusAnnotation(requestAnnotation);
     if (request.query) setQuestion(request.query);
     if (request.autoSend) {
-      void runAction(request.action, request.meta, request.query ?? "");
+      void runAction(request.action, request.meta, request.query ?? "", true, requestAnnotation);
     } else {
       window.setTimeout(() => inputRef.current?.focus(), 40);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [request]);
 
-  async function runAction(action: CoachAction, askMeta: CurrentTextMeta, query: string) {
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ block: "end", behavior: "smooth" });
+  }, [thread, loading]);
+
+  async function runAction(
+    action: CoachAction,
+    askMeta: CurrentTextMeta,
+    query: string,
+    reset: boolean,
+    annotationOverride?: Annotation | null,
+  ) {
     setError("");
+    const startedAt = Date.now();
     if (!modelReady) {
       setError("No model key. Open Settings.");
+      logActivity({
+        kind: "error",
+        surface: "coach",
+        action: "task_error",
+        detail: "No model key",
+        data: { action, selection: askMeta.selection, page: askMeta.page, durationMs: 0 },
+      });
       return;
     }
-    const userVisibleText =
-      query.trim() || QUICK_ACTIONS.find((q) => q.action === action)?.label || "Explain this";
-
+    const defaultLabel =
+      action === "explain"
+        ? "Explain this"
+        : action === "example"
+          ? "Give an example"
+          : action === "define"
+            ? "Define this"
+            : action === "confused"
+              ? "I'm stuck"
+              : "Ask";
+    const userVisibleText = query.trim() || defaultLabel;
     const userTurn: ChatTurn = {
       id: uid("turn"),
       at: Date.now(),
@@ -113,28 +158,26 @@ export function CoachPanel({
       page: askMeta.page,
       action,
     };
+    if (reset) setThread([userTurn]);
+    else setThread((prev) => [...prev, userTurn]);
     onAskStart(action, askMeta, query.trim() || userVisibleText);
     onTurn(userTurn);
     setQuestion("");
     setLoading(true);
-    setAnsweredMeta(askMeta);
 
     try {
       let answer: string;
       if (action === "prereq") {
-        const target =
-          askMeta.selection.trim() ||
-          activeAnnotation?.title ||
-          askMeta.annotationTitle ||
-          `Page ${askMeta.page}`;
+        const target = askMeta.selection.trim() || askMeta.annotationTitle || `Page ${askMeta.page}`;
         const path = await buildLearningPath(
           settings,
           { digest, meta: askMeta, target, memoryPrompt },
           serverStatus,
         );
         onPath(path);
-        answer = `Built a tree for “${path.target}” (${path.gaps.length} prerequisites). Open the Tree tab to explore it.`;
+        answer = `Built a tree for “${path.target}” (${path.gaps.length} prerequisites). Open Tree to explore it.`;
       } else {
+        const annotationForCall = annotationOverride !== undefined ? annotationOverride : focusAnnotation;
         answer = await askCoach(
           settings,
           {
@@ -144,7 +187,7 @@ export function CoachPanel({
             query,
             memoryPrompt,
             annotation:
-              activeAnnotation && activeAnnotation.id === askMeta.annotationId ? activeAnnotation : null,
+              annotationForCall && annotationForCall.id === askMeta.annotationId ? annotationForCall : null,
           },
           serverStatus,
         );
@@ -158,127 +201,190 @@ export function CoachPanel({
         page: askMeta.page,
         action,
       };
+      setThread((prev) => [...prev, assistantTurn]);
+      setAnswered(true);
       onTurn(assistantTurn);
-      setLastAssistantId(assistantTurn.id);
+      logActivity({
+        kind: "task",
+        surface: "coach",
+        action: "task_complete",
+        detail: action,
+        data: {
+          action,
+          query,
+          selection: askMeta.selection,
+          page: askMeta.page,
+          durationMs: Date.now() - startedAt,
+          answerLength: answer.length,
+          answer,
+          boxConfidence: askMeta.boxAnalysis?.confidence,
+          boxUncertain: askMeta.boxAnalysis?.uncertain,
+          candidates: askMeta.boxAnalysis?.candidates,
+        },
+      });
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      const message = err instanceof Error ? err.message : String(err);
+      setError(message);
+      logActivity({
+        kind: "error",
+        surface: "coach",
+        action: "task_error",
+        detail: message,
+        data: {
+          action,
+          query,
+          selection: askMeta.selection,
+          page: askMeta.page,
+          durationMs: Date.now() - startedAt,
+          boxUncertain: askMeta.boxAnalysis?.uncertain,
+        },
+      });
     } finally {
       setLoading(false);
     }
   }
 
   function submitQuestion() {
-    void runAction("ask", meta, question);
+    if (!question.trim() || loading) return;
+    void runAction("ask", focusMeta, question, false);
   }
+
+  function pickCandidate(candidate: string) {
+    if (loading) return;
+    logActivity({
+      kind: "selection",
+      surface: "coach",
+      action: "coach_candidate_pick",
+      detail: candidate,
+      data: {
+        previousSelection: focusMeta.selection,
+        candidates: focusMeta.boxAnalysis?.candidates,
+        selection: candidate,
+        page: focusMeta.page,
+      },
+    });
+    const nextMeta: CurrentTextMeta = {
+      ...focusMeta,
+      selection: candidate,
+      boxAnalysis: focusMeta.boxAnalysis
+        ? { ...focusMeta.boxAnalysis, uncertain: false }
+        : undefined,
+    };
+    setFocusMeta(nextMeta);
+    void runAction(focusAction === "ask" ? "explain" : focusAction, nextMeta, "", true, null);
+  }
+
+  const resources = answered ? resourcesForMeta(digest, focusMeta, focusAnnotation) : [];
+  const focusSelection = focusMeta.selection.trim();
 
   return (
     <div className="coach-pane">
-      <div className="coach-head">
-        <div>
-          <div className="eyebrow">Coach</div>
-          <h3>Ask with context</h3>
+      <div className="coach-focus">
+        <div className="coach-focus-meta">
+          p. {focusMeta.page} · {shortenText(focusMeta.documentTitle || digest.title, 44)}
         </div>
-        <span className={`coach-model ${modelReady ? "is-ready" : "is-missing"}`}>
-          {modelReady ? "Ready" : "No key"}
-        </span>
+        {focusSelection && (
+          <blockquote className="coach-focus-quote">{shortenText(focusSelection, 180)}</blockquote>
+        )}
+        {focusMeta.boxAnalysis?.uncertain && focusMeta.boxAnalysis.candidates.length > 1 && (
+          <div className="coach-candidates">
+            <span>Did you mean</span>
+            {focusMeta.boxAnalysis.candidates.slice(0, 4).map((candidate) => (
+              <button
+                key={candidate}
+                type="button"
+                className="coach-candidate-btn"
+                onClick={() => pickCandidate(candidate)}
+              >
+                {candidate}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
-      <div className="coach-context-line" title={metaTagText(meta)}>
-        {shortenText(metaTagText(meta), 120)}
+      <div className="coach-thread">
+        {thread.length === 0 && !loading && !error && (
+          <div className="coach-empty-line">Select text in the PDF and press Explain or Ask.</div>
+        )}
+        {thread.map((turn) => {
+          if (turn.role === "user" && turn.action && turn.action !== "ask") return null;
+          if (turn.role === "user") {
+            return (
+              <div key={turn.id} className="coach-followup">
+                <span>You</span>
+                {turn.text}
+              </div>
+            );
+          }
+          return (
+            <div key={turn.id} className="coach-answer">
+              {turn.text}
+            </div>
+          );
+        })}
+        {loading && (
+          <div className="coach-answer coach-loading">
+            <Sparkles size={14} /> Thinking…
+          </div>
+        )}
+        {error && (
+          <div className="ask-result ask-error">
+            <div>{error}</div>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={onOpenSettings}>
+              Settings
+            </button>
+          </div>
+        )}
+        {resources.length > 0 && (
+          <div className="coach-resources">
+            <div className="note-label">Continue</div>
+            {resources.map((resource) => (
+              <a
+                key={resource.url}
+                className="resource-link"
+                href={resource.url}
+                target="_blank"
+                rel="noreferrer"
+                onClick={(event) => {
+                  event.preventDefault();
+                  void openExternalUrl(resource.url, { surface: "coach", title: resource.title });
+                }}
+              >
+                <strong>
+                  {resource.title} <ExternalLink size={11} />
+                </strong>
+                {resource.note && <span>{resource.note}</span>}
+              </a>
+            ))}
+          </div>
+        )}
+        <div ref={endRef} />
       </div>
 
-      <div className="coach-quick" aria-label="Quick actions">
-        {QUICK_ACTIONS.map(({ action, label, icon: Icon }) => (
-          <button
-            key={action}
-            type="button"
-            className="coach-chip"
-            disabled={loading}
-            onClick={() => void runAction(action, meta, "")}
-          >
-            <Icon size={13} />
-            {label}
-          </button>
-        ))}
-      </div>
-
-      <div className="coach-compose">
+      <div className="coach-composer">
         <textarea
           ref={inputRef}
           value={question}
           onChange={(event) => setQuestion(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+            if (event.key === "Enter" && !event.shiftKey) {
               event.preventDefault();
               submitQuestion();
             }
           }}
-          rows={2}
-          placeholder="Ask about the current passage… (Ctrl+Enter)"
+          rows={1}
+          placeholder="Ask a follow-up…"
         />
-        <div className="coach-compose-actions">
-          <button type="button" className="btn btn-primary btn-sm" disabled={loading} onClick={submitQuestion}>
-            <Sparkles size={14} />
-            {loading ? "Thinking…" : "Ask"}
-          </button>
-          <button type="button" className="btn btn-ghost btn-sm" onClick={onOpenSettings}>
-            Settings
-          </button>
-        </div>
-      </div>
-
-      {error && (
-        <div className="ask-result ask-error">
-          <div>{error}</div>
-          <button type="button" className="btn btn-ghost btn-sm" onClick={onOpenSettings}>
-            Settings
-          </button>
-        </div>
-      )}
-
-      <div className="coach-thread">
-        {turns.length === 0 && !loading && (
-          <div className="coach-empty">Right-click text or drag a box, then ask.</div>
-        )}
-        {turns.map((turn) => {
-          const isLastAssistant = turn.id === lastAssistantId;
-          const feedback = feedbackByTurn[turn.id];
-          return (
-            <div key={turn.id} className={`coach-turn coach-${turn.role}`}>
-              <div className="coach-turn-top">
-                <span>{turn.role === "user" ? "You" : "Coach"}</span>
-              </div>
-              <div className="coach-turn-text">{turn.text}</div>
-              {turn.role === "assistant" && isLastAssistant && (
-                <div className="coach-feedback">
-                  <div className="coach-feedback-row">
-                    {FEEDBACK_OPTIONS.map(({ outcome, label, icon: Icon, tone }) => (
-                      <button
-                        key={outcome}
-                        type="button"
-                        className={`feedback-btn feedback-${tone}${feedback === outcome ? " is-on" : ""}`}
-                        disabled={Boolean(feedback)}
-                        onClick={() => {
-                          setFeedbackByTurn((prev) => ({ ...prev, [turn.id]: outcome }));
-                          onFeedback(outcome, answeredMeta, turn.text);
-                        }}
-                      >
-                        {Icon && <Icon size={12} />}
-                        {label}
-                      </button>
-                    ))}
-                  </div>
-                  {feedback && <p className="coach-adapt-note">Saved.</p>}
-                </div>
-              )}
-            </div>
-          );
-        })}
-        {loading && (
-          <div className="coach-turn coach-assistant">
-            <div className="ask-loading">Thinking…</div>
-          </div>
-        )}
+        <button
+          type="button"
+          className="coach-send"
+          aria-label="Send follow-up"
+          disabled={loading || !question.trim()}
+          onClick={submitQuestion}
+        >
+          <ArrowUp size={16} />
+        </button>
       </div>
     </div>
   );

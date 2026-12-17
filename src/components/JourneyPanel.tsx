@@ -202,32 +202,6 @@ export function JourneyPanel({
 
   return (
     <div className="journey-pane">
-      <div className="journey-head">
-        <div>
-          <div className="eyebrow">Objective</div>
-          <h3>{digest.title}</h3>
-        </div>
-        <span className="tree-points">{memory.rewards.points} pts</span>
-      </div>
-      <div className="path-actions">
-        <button type="button" className="btn btn-primary btn-sm" disabled={pathLoading} onClick={() => void buildAiPath()}>
-          <Route size={14} />
-          {pathLoading ? "Building…" : "Build path"}
-        </button>
-        <button
-          type="button"
-          className="btn btn-ghost btn-sm"
-          onClick={() => onOpenCoach(`What is the shortest route to understand ${digest.title}?`)}
-        >
-          <Sparkles size={14} /> Ask route
-        </button>
-        {!canCallModel(settings, serverStatus) && (
-          <button type="button" className="btn btn-ghost btn-sm" onClick={onOpenSettings}>
-            Settings
-          </button>
-        )}
-      </div>
-      {pathError && <div className="ask-result ask-error">{pathError}</div>}
       <PrerequisiteTree
         path={path}
         digest={digest}

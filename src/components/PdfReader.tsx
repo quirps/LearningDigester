@@ -4,25 +4,19 @@ import pdfWorker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { Util, type PageViewport, type PDFDocumentProxy, type RenderTask } from "pdfjs-dist";
 import type { TextItem } from "pdfjs-dist/types/src/display/api";
 import {
-  BookOpen,
-  Brain,
-  Clipboard,
   Copy,
-  FileText,
-  GitBranch,
-  HelpCircle,
   Lightbulb,
-  ListChecks,
   MessageSquare,
-  Pin,
   Sparkles,
-  Tag,
   Wand2,
   X,
 } from "lucide-react";
 import type { Annotation, Breakpoint, Digest } from "../types";
 import { computeHighlightRects, type HighlightRect } from "../lib/anchors";
-import { KIND_META } from "../lib/labels";
+import { analyzeBoxSelection } from "../lib/boxSelection";
+import { annotationResources, IMPORTANCE_META, KIND_META, normalizeImportance } from "../lib/labels";
+import { openExternalUrl } from "../lib/links";
+import { logActivity } from "../lib/activity";
 import { metaTagText, shortenText, type CurrentTextMeta } from "../lib/context";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorker;
@@ -36,6 +30,7 @@ interface PageTextRun {
   left: number;
   top: number;
   fontSize: number;
+  fontName: string;
   width: number;
   start: number;
   end: number;
@@ -60,7 +55,7 @@ function buildTextLayout(items: TextItem[], viewport: PageViewport): PageTextLay
     const left = tx[4];
     const top = tx[5] - fontHeight * 0.88;
     const width = Math.max(1, item.width * viewport.scale);
-    runs.push({ index, str: item.str, left, top, fontSize: fontHeight, width, start, end });
+    runs.push({ index, str: item.str, left, top, fontSize: fontHeight, fontName: item.fontName, width, start, end });
   });
   return { text, runs };
 }
@@ -103,7 +98,10 @@ function PdfPage({
     startY: number;
     pointerId: number;
     moved: boolean;
+    fromHighlight: boolean;
+    hlAnnId?: string;
   } | null>(null);
+  const suppressHlClickRef = useRef(0);
   const [boxSelect, setBoxSelect] = useState<{
     x: number;
     y: number;
@@ -121,6 +119,31 @@ function PdfPage({
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
   const [error, setError] = useState("");
   const [hover, setHover] = useState<{ annotation: Annotation; left: number; top: number } | null>(null);
+  const hideHoverTimerRef = useRef<number | null>(null);
+  const hoverStartRef = useRef<{ annotation: Annotation; at: number } | null>(null);
+  const digestTerms = useMemo(() => {
+    const terms = new Set<string>();
+    for (const concept of digest.concepts) terms.add(concept.label);
+    for (const annotation of digest.annotations) {
+      terms.add(annotation.title);
+      for (const resource of annotationResources(annotation)) {
+        const short = resource.title.split(/[—(:]/)[0].trim();
+        if (short.length >= 2) terms.add(short);
+      }
+    }
+    return [...terms].filter((term) => term.length >= 2 && term.length <= 60);
+  }, [digest]);
+
+  const clearHideHoverTimer = () => {
+    if (hideHoverTimerRef.current !== null) {
+      window.clearTimeout(hideHoverTimerRef.current);
+      hideHoverTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => {
+    return () => clearHideHoverTimer();
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -157,8 +180,10 @@ function PdfPage({
       } catch (err) {
         if (cancelled) return;
         if (err instanceof Error && err.name === "RenderingCancelledException") return;
-        setError(err instanceof Error ? err.message : String(err));
+        const message = err instanceof Error ? err.message : String(err);
+        setError(message);
         setStatus("error");
+        logActivity({ kind: "error", surface: "reader", action: "page_render_failed", detail: message, data: { page: pageNumber, documentId: digest.id } });
       }
     })();
 
@@ -168,14 +193,44 @@ function PdfPage({
     };
   }, [pdf, pageNumber, annotations, pageWidth]);
 
-  const pageMarks = annotations.filter((a) => a.page === pageNumber);
-
   const showHover = (event: React.MouseEvent<HTMLButtonElement>, annotation: Annotation) => {
+    clearHideHoverTimer();
+    if (!hoverStartRef.current || hoverStartRef.current.annotation.id !== annotation.id) {
+      hoverStartRef.current = { annotation, at: Date.now() };
+    }
     const box = event.currentTarget.getBoundingClientRect();
     const cardWidth = 336;
     const left = Math.max(12, Math.min(window.innerWidth - cardWidth - 16, box.right + 12));
     const top = Math.max(70, Math.min(window.innerHeight - 310, box.top - 6));
     setHover({ annotation, left, top });
+  };
+
+  const hideHoverSoon = () => {
+    clearHideHoverTimer();
+    hideHoverTimerRef.current = window.setTimeout(() => {
+      const started = hoverStartRef.current;
+      if (started) {
+        const dwellMs = Date.now() - started.at;
+        if (dwellMs >= 150) {
+          logActivity({
+            kind: "ui",
+            surface: "reader",
+            action: "annotation_hover",
+            detail: started.annotation.title,
+            data: {
+              annotationId: started.annotation.id,
+              page: started.annotation.page,
+              kind: started.annotation.kind,
+              importance: started.annotation.importance,
+              dwellMs,
+            },
+          });
+        }
+        hoverStartRef.current = null;
+      }
+      setHover(null);
+      hideHoverTimerRef.current = null;
+    }, 180);
   };
 
   function clientToPage(clientX: number, clientY: number): { x: number; y: number } {
@@ -229,29 +284,19 @@ function PdfPage({
       }
     }
     if (nearestAnnDistance > 54) nearestAnnotation = null;
+    if (nearestAnnotation?.id === "__focus-link") nearestAnnotation = null;
 
+    const boxAnalysis = boxOverride ? analyzeBoxSelection(layout.runs, boxOverride, digestTerms) : null;
+    const boxText = boxAnalysis?.primary ?? "";
+    const explicitSelection = boxOverride ? boxText : selection;
     let center = nearestRun ? nearestRun.start : 0;
-    let boxText = "";
     if (boxOverride) {
-      const intersecting = layout.runs.filter(
-        (run) =>
-          run.left < boxOverride.x + boxOverride.w &&
-          run.left + run.width > boxOverride.x &&
-          run.top < boxOverride.y + boxOverride.h &&
-          run.top + run.fontSize * 1.2 > boxOverride.y,
-      );
-      boxText = intersecting
-        .map((run) => run.str)
-        .join(" ")
-        .replace(/\s+/g, " ")
-        .trim();
-      const firstRun = intersecting[0] ?? nearestRun;
-      if (firstRun) center = firstRun.start;
-    }
-    if (selection) {
+      if (boxAnalysis && boxAnalysis.centerIndex !== null) center = boxAnalysis.centerIndex;
+    } else if (selection) {
       const idx = layout.text.indexOf(selection);
       if (idx >= 0) center = idx;
     }
+    const focusAnnotation = explicitSelection || boxOverride ? null : nearestAnnotation;
     const nearbyText = layout.text
       .slice(Math.max(0, center - 650), Math.min(layout.text.length, center + 950))
       .trim();
@@ -260,14 +305,22 @@ function PdfPage({
       documentId: digest.id,
       documentTitle: digest.title,
       page: pageNumber,
-      annotationId: nearestAnnotation?.id,
-      annotationTitle: nearestAnnotation?.title,
-      annotationKind: nearestAnnotation?.kind,
-      conceptIds: nearestAnnotation?.concepts ?? [],
-      selection: boxOverride ? boxText : selection || nearestAnnotation?.anchor || "",
-      nearbyText: nearbyText || nearestAnnotation?.anchor || digest.thesis,
+      annotationId: focusAnnotation?.id,
+      annotationTitle: focusAnnotation?.title,
+      annotationKind: focusAnnotation?.kind,
+      conceptIds: focusAnnotation?.concepts ?? [],
+      selection: boxOverride ? boxText : selection || focusAnnotation?.anchor || "",
+      nearbyText: nearbyText || focusAnnotation?.anchor || digest.thesis,
       source: boxOverride ? "box" : selection ? "selection" : "cursor",
       box: boxOverride,
+      boxAnalysis: boxAnalysis
+        ? {
+            confidence: Math.round(boxAnalysis.confidence * 100) / 100,
+            uncertain: boxAnalysis.uncertain,
+            candidates: boxAnalysis.candidates,
+            wordCount: boxAnalysis.selectedWords.length,
+          }
+        : undefined,
       point: boxOverride ? undefined : { x, y },
     };
   }
@@ -279,8 +332,9 @@ function PdfPage({
   function handlePointerDown(event: React.PointerEvent<HTMLDivElement>) {
     if (event.button !== 0 || event.shiftKey) return;
     const target = event.target as HTMLElement;
-    if (target.closest(".hl") || target.closest("button") || target.closest(".box-actions")) return;
+    if (target.closest("button:not(.hl)") || target.closest(".box-actions")) return;
     if (!layout.runs.length) return;
+    const highlightEl = target.closest(".hl") as HTMLElement | null;
     event.preventDefault();
     event.stopPropagation();
     const point = localPoint(event);
@@ -290,6 +344,8 @@ function PdfPage({
       startY: point.y,
       pointerId: event.pointerId,
       moved: false,
+      fromHighlight: Boolean(highlightEl),
+      hlAnnId: highlightEl?.getAttribute("data-ann") ?? undefined,
     };
     setBoxSelect(null);
     setPointPin(null);
@@ -323,6 +379,14 @@ function PdfPage({
       // ignore
     }
     const point = localPoint(event);
+    if (drag.fromHighlight) suppressHlClickRef.current = performance.now();
+    if (!drag.moved && drag.fromHighlight && drag.hlAnnId) {
+      clearHideHoverTimer();
+      setHover(null);
+      if (drag.hlAnnId.startsWith("__bp-")) onBreakpointClick?.(drag.hlAnnId);
+      else onSelectAnnotation(drag.hlAnnId);
+      return;
+    }
     if (drag.moved) {
       const dx = point.x - drag.startX;
       const dy = point.y - drag.startY;
@@ -337,6 +401,23 @@ function PdfPage({
         setBoxSelect({ ...rect, meta });
         setPointPin(null);
         onMetaChange(meta);
+        logActivity({
+          kind: "selection",
+          surface: "reader",
+          action: "box_capture",
+          detail: meta.selection || "(empty box)",
+          data: {
+            page: pageNumber,
+            documentId: digest.id,
+            box: { x: Math.round(rect.x), y: Math.round(rect.y), w: Math.round(rect.w), h: Math.round(rect.h) },
+            selection: meta.selection,
+            confidence: meta.boxAnalysis?.confidence,
+            uncertain: meta.boxAnalysis?.uncertain,
+            candidates: meta.boxAnalysis?.candidates,
+            wordCount: meta.boxAnalysis?.wordCount,
+            nearbyText: shortenText(meta.nearbyText, 300),
+          },
+        });
         return;
       }
     }
@@ -344,12 +425,35 @@ function PdfPage({
     setPointPin({ x: point.x, y: point.y });
     const meta = buildMetaAt(event.clientX, event.clientY);
     onMetaChange(meta);
+    logActivity({
+      kind: "ui",
+      surface: "reader",
+      action: "point_click",
+      detail: meta.selection || meta.annotationTitle || `p. ${pageNumber}`,
+      data: {
+        page: pageNumber,
+        documentId: digest.id,
+        point: { x: Math.round(point.x), y: Math.round(point.y) },
+        annotationId: meta.annotationId,
+        selection: meta.selection,
+      },
+    });
   }
 
   function handleActivity(event: React.MouseEvent) {
     if (!layout.runs.length) return;
     if (!event.shiftKey) return;
-    onMetaChange(buildMetaAt(event.clientX, event.clientY));
+    const meta = buildMetaAt(event.clientX, event.clientY);
+    onMetaChange(meta);
+    if (meta.selection) {
+      logActivity({
+        kind: "selection",
+        surface: "reader",
+        action: "native_selection",
+        detail: meta.selection,
+        data: { page: pageNumber, documentId: digest.id, selection: meta.selection, annotationId: meta.annotationId },
+      });
+    }
   }
 
   function handleContextMenu(event: React.MouseEvent) {
@@ -365,12 +469,61 @@ function PdfPage({
       localY <= boxSelect.y + boxSelect.h;
     const meta = insideBox ? boxSelect.meta : buildMetaAt(event.clientX, event.clientY);
     onMetaChange(meta);
+    logActivity({
+      kind: "ui",
+      surface: "reader",
+      action: "context_menu_open",
+      detail: meta.selection || meta.annotationTitle || `p. ${pageNumber}`,
+      data: {
+        page: pageNumber,
+        insideBox: Boolean(insideBox),
+        annotationId: meta.annotationId,
+        selection: meta.selection,
+        source: meta.source,
+        boxConfidence: meta.boxAnalysis?.confidence,
+      },
+    });
     onPageContextMenu(meta, event.clientX, event.clientY);
   }
 
   function clearSelectionBox() {
+    if (boxSelect) {
+      logActivity({
+        kind: "ui",
+        surface: "reader",
+        action: "box_clear",
+        detail: boxSelect.meta.selection || "(empty box)",
+        data: { page: pageNumber },
+      });
+    }
     setBoxSelect(null);
     setPointPin(null);
+  }
+
+  function refineBoxSelection(candidate: string) {
+    if (!boxSelect) return;
+    logActivity({
+      kind: "selection",
+      surface: "reader",
+      action: "box_candidate_pick",
+      detail: candidate,
+      data: {
+        page: pageNumber,
+        previousSelection: boxSelect.meta.selection,
+        previousConfidence: boxSelect.meta.boxAnalysis?.confidence,
+        candidates: boxSelect.meta.boxAnalysis?.candidates,
+        selection: candidate,
+      },
+    });
+    const meta: CurrentTextMeta = {
+      ...boxSelect.meta,
+      selection: candidate,
+      boxAnalysis: boxSelect.meta.boxAnalysis
+        ? { ...boxSelect.meta.boxAnalysis, uncertain: false }
+        : undefined,
+    };
+    setBoxSelect({ ...boxSelect, meta });
+    onMetaChange(meta);
   }
 
   return (
@@ -383,7 +536,6 @@ function PdfPage({
     >
       <div className="page-label" style={{ width: pageWidth }}>
         <span>p. {pageNumber}</span>
-        {pageMarks.length > 0 && <span>{pageMarks.length} mark{pageMarks.length === 1 ? "" : "s"}</span>}
       </div>
       <div
         ref={surfaceRef}
@@ -414,8 +566,10 @@ function PdfPage({
                   left: run.left,
                   top: run.top,
                   fontSize: run.fontSize,
+                  fontFamily: `"${run.fontName}", serif`,
                   width: run.width,
                 }}
+                data-font-name={run.fontName}
               >
                 {run.str}
               </span>
@@ -425,6 +579,17 @@ function PdfPage({
         <div className="highlight-layer">
           {rects.map((rect, i) => {
             const a = rect.annotation;
+            if (a.id === "__focus-link") {
+              return (
+                <div
+                  key={`${a.id}-${i}`}
+                  data-ann={a.id}
+                  className="hl is-focus"
+                  style={{ left: rect.x, top: rect.y, width: rect.w, height: rect.h }}
+                  aria-hidden="true"
+                />
+              );
+            }
             const related = !selectedConceptId || a.concepts.includes(selectedConceptId);
             const active = a.id === activeAnnotationId;
             return (
@@ -432,17 +597,19 @@ function PdfPage({
                 key={`${a.id}-${i}`}
                 type="button"
                 data-ann={a.id}
-                className={`hl hl-${a.kind}${active ? " is-active" : ""}${selectedConceptId && !related ? " is-dim" : ""}${a.id === "__focus-link" ? " is-focus" : ""}`}
+                className={`hl hl-${a.kind}${active ? " is-active" : ""}${selectedConceptId && !related ? " is-dim" : ""}`}
                 style={{ left: rect.x, top: rect.y, width: rect.w, height: rect.h }}
                 aria-label={`${KIND_META[a.kind].label}: ${a.title}`}
                 onMouseEnter={(event) => showHover(event, a)}
-                onMouseLeave={() => setHover(null)}
+                onMouseLeave={hideHoverSoon}
                 onFocus={(event) => showHover(event as unknown as React.MouseEvent<HTMLButtonElement>, a)}
-                onBlur={() => setHover(null)}
+                onBlur={hideHoverSoon}
                 onClick={() => {
+                  if (performance.now() - suppressHlClickRef.current < 350) return;
+                  clearHideHoverTimer();
                   setHover(null);
                   if (a.id.startsWith("__bp-")) onBreakpointClick?.(a.id);
-                  else if (a.id !== "__focus-link") onSelectAnnotation(a.id);
+                  else onSelectAnnotation(a.id);
                 }}
               />
             );
@@ -457,33 +624,70 @@ function PdfPage({
             <div
               className="box-actions"
               style={{
-                left: Math.max(4, Math.min(size.width - 278, boxSelect.x)),
-                top: Math.min(size.height - 40, boxSelect.y + boxSelect.h + 6),
+                left: Math.max(4, Math.min(size.width - 300, boxSelect.x)),
+                top: Math.min(size.height - 78, boxSelect.y + boxSelect.h + 6),
               }}
               onPointerDown={(event) => event.stopPropagation()}
             >
-              <button
-                type="button"
-                className="box-action-btn box-action-primary"
-                onClick={() => onContextAction("ask", boxSelect.meta)}
-              >
-                <Sparkles size={12} /> Ask
-              </button>
-              <button type="button" className="box-action-btn" onClick={() => onContextAction("explain", boxSelect.meta)}>
-                Explain
-              </button>
-              <button type="button" className="box-action-btn" onClick={() => onContextAction("example", boxSelect.meta)}>
-                Example
-              </button>
-              <button type="button" className="box-action-btn" onClick={() => onContextAction("prereq", boxSelect.meta)}>
-                Prereqs
-              </button>
-              <button type="button" className="box-action-btn" onClick={() => onContextAction("note", boxSelect.meta)}>
-                Save
-              </button>
-              <button type="button" className="box-action-close" aria-label="Clear selection box" onClick={clearSelectionBox}>
-                <X size={12} />
-              </button>
+              <div className="box-captured-line">
+                <span className="box-captured-text">
+                  {boxSelect.meta.selection ? `“${shortenText(boxSelect.meta.selection, 52)}”` : "Nothing captured"}
+                </span>
+              </div>
+              {boxSelect.meta.boxAnalysis?.uncertain &&
+                boxSelect.meta.boxAnalysis.candidates.length > 1 && (
+                  <div className="box-candidates">
+                    <span>Target?</span>
+                    {boxSelect.meta.boxAnalysis.candidates.slice(0, 4).map((candidate) => (
+                      <button
+                        key={candidate}
+                        type="button"
+                        className="box-candidate-btn"
+                        onClick={() => refineBoxSelection(candidate)}
+                      >
+                        {candidate}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              <div className="box-action-row">
+                <button
+                  type="button"
+                  className="box-action-btn box-action-primary"
+                  onClick={() => {
+                    const meta = boxSelect.meta;
+                    clearSelectionBox();
+                    onContextAction("explain", meta);
+                  }}
+                >
+                  <Wand2 size={12} /> Explain
+                </button>
+                <button
+                  type="button"
+                  className="box-action-btn"
+                  onClick={() => {
+                    const meta = boxSelect.meta;
+                    clearSelectionBox();
+                    onContextAction("ask", meta);
+                  }}
+                >
+                  <Sparkles size={12} /> Ask
+                </button>
+                <button
+                  type="button"
+                  className="box-action-btn"
+                  onClick={() => {
+                    const meta = boxSelect.meta;
+                    clearSelectionBox();
+                    onContextAction("example", meta);
+                  }}
+                >
+                  <Lightbulb size={12} /> Example
+                </button>
+                <button type="button" className="box-action-close" aria-label="Clear selection box" onClick={clearSelectionBox}>
+                  <X size={12} />
+                </button>
+              </div>
             </div>
           </>
         )}
@@ -497,11 +701,20 @@ function PdfPage({
           className={`hover-card hover-${hover.annotation.kind}`}
           role="tooltip"
           style={{ left: hover.left, top: hover.top }}
+          onMouseEnter={clearHideHoverTimer}
+          onMouseLeave={hideHoverSoon}
         >
           <div className="hover-kicker">
             <span className="kind-dot" />
             {KIND_META[hover.annotation.kind].label} · p. {hover.annotation.page}
-            {hover.annotation.importance === 3 && <span className="hover-star">high value</span>}
+            {(() => {
+              const importance = normalizeImportance(hover.annotation.importance);
+              return (
+                <span className={`importance-badge importance-${importance}`}>
+                  {IMPORTANCE_META[importance].label}
+                </span>
+              );
+            })()}
           </div>
           <div className="hover-title">{hover.annotation.title}</div>
           <p className="hover-note">{hover.annotation.note}</p>
@@ -509,18 +722,28 @@ function PdfPage({
             <span>Why it matters</span>
             {hover.annotation.why}
           </p>
-          <div className="hover-concepts">
-            {hover.annotation.concepts.map((id) => {
-              const concept = concepts.find((c) => c.id === id);
-              return (
-                <span key={id} className="concept-chip">
-                  {concept?.label ?? id}
-                </span>
-              );
-            })}
-          </div>
+          {annotationResources(hover.annotation).length > 0 && (
+            <div className="hover-resources">
+              {annotationResources(hover.annotation).slice(0, 2).map((resource) => (
+                <a
+                  key={resource.url}
+                  className="resource-link"
+                  href={resource.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  onClick={(event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    void openExternalUrl(resource.url, { surface: "reader", title: resource.title });
+                  }}
+                >
+                  {resource.title}
+                </a>
+              ))}
+            </div>
+          )}
           <div className="hover-foot">
-            <span>{hover.annotation.confidence === "from-paper" ? "Grounded in the paper" : "Reader inference"}</span>
+            {hover.annotation.confidence === "inference" && <span>Inference</span>}
             <span>Click to pin →</span>
           </div>
         </div>
@@ -562,19 +785,11 @@ export interface PdfReaderProps {
 }
 
 const CONTEXT_ITEMS: ContextMenuItem[] = [
-  { key: "ask", label: "Ask coach about this…", icon: Sparkles, action: "ask" },
-  { key: "explain", label: "Explain simply", icon: Wand2, action: "explain" },
-  { key: "example", label: "Give a concrete example", icon: Lightbulb, action: "example" },
-  { key: "define", label: "Define the terms", icon: BookOpen, action: "define" },
-  { key: "summary", label: "Summarize this passage", icon: ListChecks, action: "summary" },
-  { key: "prereq", label: "Build prerequisite path", icon: GitBranch, action: "prereq" },
-  { key: "context", label: "What role does this play?", icon: FileText, action: "context" },
-  { key: "quiz", label: "Quiz me on this", icon: HelpCircle, action: "quiz" },
-  { key: "confused", label: "I'm stuck — bridge it", icon: Brain, action: "confused" },
-  { key: "pin", label: "Pin nearest margin note", icon: Pin, action: "pin", dividerBefore: true },
-  { key: "note", label: "Save note to memory", icon: MessageSquare, action: "note" },
-  { key: "copy", label: "Copy selected/nearby text", icon: Copy, action: "copy" },
-  { key: "copyMeta", label: "Copy current meta tag", icon: Tag, action: "copyMeta" },
+  { key: "explain", label: "Explain", icon: Wand2, action: "explain" },
+  { key: "ask", label: "Ask", icon: Sparkles, action: "ask" },
+  { key: "example", label: "Example", icon: Lightbulb, action: "example" },
+  { key: "note", label: "Save note", icon: MessageSquare, action: "note", dividerBefore: true },
+  { key: "copy", label: "Copy text", icon: Copy, action: "copy" },
 ];
 
 export function PdfReader({
@@ -621,7 +836,7 @@ export function PdfReader({
         page: bp.page,
         anchor: bp.quote,
         kind: "breakpoint",
-        importance: 2,
+        importance: "high",
         title: `${bp.kind}: ${bp.label}`,
         note: bp.prompt,
         why: "Pause here and work this subtarget.",
@@ -637,12 +852,10 @@ export function PdfReader({
         page: pageNum,
         anchor: focusQuote,
         kind: "context",
-        importance: 3,
-        title: focusLabel ? `Linked snippet: ${focusLabel}` : "Linked source snippet",
-        note: focusLabel
-          ? `Deep link from the prerequisite tree for ${focusLabel}.`
-          : "Deep-linked snippet from the prerequisite tree.",
-        why: "This is the exact passage that fills the prerequisite gap.",
+        importance: "low",
+        title: focusLabel ?? "",
+        note: "",
+        why: "",
         concepts: [],
         confidence: "from-paper",
       };
@@ -669,7 +882,9 @@ export function PdfReader({
       })
       .catch((err: unknown) => {
         if (cancelled) return;
-        setError(err instanceof Error ? err.message : String(err));
+        const message = err instanceof Error ? err.message : String(err);
+        setError(message);
+        logActivity({ kind: "error", surface: "reader", action: "pdf_open_failed", detail: message, data: { documentId: digest.id, pdfUrl } });
       });
     return () => {
       cancelled = true;
@@ -851,14 +1066,17 @@ export function PdfReader({
     if (!menu) return;
     const { meta } = menu;
     if (item.action === "copy") {
+      logActivity({ kind: "ui", surface: "reader", action: "context_menu_action", detail: "copy", data: { page: meta.page, selection: meta.selection } });
       void copyText(meta.selection || meta.nearbyText);
       return;
     }
     if (item.action === "copyMeta") {
+      logActivity({ kind: "ui", surface: "reader", action: "context_menu_action", detail: "copyMeta", data: { page: meta.page } });
       void copyText(metaTagText(meta));
       return;
     }
     if (item.action === "pin") {
+      logActivity({ kind: "ui", surface: "reader", action: "context_menu_action", detail: "pin", data: { page: meta.page, annotationId: meta.annotationId } });
       if (meta.annotationId) onSelectAnnotation(meta.annotationId);
       setMenu(null);
       return;
@@ -907,12 +1125,6 @@ export function PdfReader({
                 onBreakpointClick={onBreakpointClick}
               />
             ))}
-            <footer className="reader-end" style={{ width: Math.round(BASE_PAGE_WIDTH * zoom) }}>
-              <span>End of {digest.title}</span>
-              <span>
-                {annotations.length} marks across {new Set(annotations.map((a) => a.page)).size} pages
-              </span>
-            </footer>
           </div>
         )}
       </div>
@@ -952,9 +1164,6 @@ export function PdfReader({
               </div>
             );
           })}
-          <div className="context-menu-foot">
-            <Clipboard size={11} /> Selection · nearby text · meta tag are sent with AI actions.
-          </div>
         </div>
       )}
     </>

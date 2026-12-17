@@ -1,10 +1,18 @@
 import type { Annotation, Digest } from "../types";
+import { normalizeImportance } from "./labels";
 
 export interface TextBox {
   x: number;
   y: number;
   w: number;
   h: number;
+}
+
+export interface BoxSelectionInfo {
+  confidence: number;
+  uncertain: boolean;
+  candidates: string[];
+  wordCount: number;
 }
 
 export interface CurrentTextMeta {
@@ -19,6 +27,7 @@ export interface CurrentTextMeta {
   nearbyText: string;
   source: "page" | "cursor" | "selection" | "box";
   box?: TextBox;
+  boxAnalysis?: BoxSelectionInfo;
   point?: { x: number; y: number };
 }
 
@@ -44,7 +53,8 @@ export function metaTagText(meta: CurrentTextMeta | null): string {
 export function defaultMeta(digest: Digest, page: number): CurrentTextMeta {
   const candidates = digest.annotations.filter((a) => a.page === page);
   const annotation =
-    candidates.find((a) => a.importance === 3) ??
+    candidates.find((a) => normalizeImportance(a.importance) === "critical") ??
+    candidates.find((a) => normalizeImportance(a.importance) === "high") ??
     candidates.find((a) => a.kind === "claim") ??
     candidates[0] ??
     null;

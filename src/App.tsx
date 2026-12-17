@@ -2,15 +2,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   ChevronsLeft,
-  ChevronsRight,
   Eye,
   EyeOff,
-  Filter,
   Maximize2,
   Minimize2,
   RotateCcw,
   Settings,
-  Tag,
   X,
   ZoomIn,
   ZoomOut,
@@ -77,7 +74,8 @@ import {
   makeSourceDigest,
   type SourceLink,
 } from "./lib/sources";
-import { markPanelHintSeen, panelHintSeen, trackUx } from "./lib/ux";
+import { trackUx } from "./lib/ux";
+import { logActivity, setActivitySession } from "./lib/activity";
 
 const DEFAULT_DIGEST_URL = "/digests/attention-is-all-you-need.json";
 const DEFAULT_PDF_URL = "/papers/attention-is-all-you-need.pdf";
@@ -112,21 +110,12 @@ const PLACES_KEY = "ld.places.v1";
 const VIEW_PREFS_KEY = "ld.viewprefs.v1";
 const SIDE_TABS: SideTab[] = ["journey", "notes", "coach"];
 
-function compactMetaText(meta: CurrentTextMeta | null): string {
-  if (!meta) return "";
-  const excerpt = shortenText(meta.selection || meta.nearbyText || "", 88);
-  const parts = [`p. ${meta.page}`];
-  if (meta.box) parts.push(`box ${Math.round(meta.box.w)}x${Math.round(meta.box.h)}`);
-  if (excerpt) parts.push(`"${excerpt}"`);
-  return parts.join(" · ");
-}
 
 interface ViewPrefs {
   zoom: number;
   showAnnotations: boolean;
   sidebarCollapsed: boolean;
   sidebarRatio: number;
-  sidebarWide: boolean;
 }
 
 function loadViewPrefs(): ViewPrefs {
@@ -135,7 +124,6 @@ function loadViewPrefs(): ViewPrefs {
     showAnnotations: true,
     sidebarCollapsed: false,
     sidebarRatio: 0.3,
-    sidebarWide: false,
   };
   try {
     const raw = localStorage.getItem(VIEW_PREFS_KEY);
@@ -147,8 +135,7 @@ function loadViewPrefs(): ViewPrefs {
       zoom: Math.max(0.5, Math.min(2.2, Math.round(zoom * 100) / 100)),
       showAnnotations: parsed.showAnnotations !== false,
       sidebarCollapsed: Boolean(parsed.sidebarCollapsed ?? parsed.sideCollapsed),
-      sidebarRatio: Math.max(0.18, Math.min(0.68, Math.round(ratio * 1000) / 1000)),
-      sidebarWide: Boolean(parsed.sidebarWide),
+      sidebarRatio: Math.max(0.18, Math.min(0.78, Math.round(ratio * 1000) / 1000)),
     };
   } catch {
     return fallback;
@@ -232,18 +219,19 @@ export default function App() {
   const [showAnnotations, setShowAnnotations] = useState(() => loadViewPrefs().showAnnotations);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => loadViewPrefs().sidebarCollapsed);
   const [sidebarRatio, setSidebarRatio] = useState(() => loadViewPrefs().sidebarRatio);
-  const [sidebarWide, setSidebarWide] = useState(() => loadViewPrefs().sidebarWide);
-  const [panelHintVisible, setPanelHintVisible] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [isResizing, setIsResizing] = useState(false);
   const [breakpoints, setBreakpoints] = useState<Breakpoint[]>([]);
   const workspaceRef = useRef<HTMLDivElement>(null);
-  const resizingRef = useRef<{ left: number; width: number } | null>(null);
+  const resizerRef = useRef<HTMLDivElement>(null);
+  const resizingRef = useRef<{ left: number; width: number; pointerId: number } | null>(null);
+  const endResizeRef = useRef<() => void>(() => {});
   const resizeMovedRef = useRef(false);
+  const suppressResizerDblClickRef = useRef(false);
   const latestRatioRef = useRef(sidebarRatio);
   const smallResizeCountRef = useRef(0);
   const wheelZoomTsRef = useRef(0);
   const panelCursorZoomRef = useRef(0);
-  const panelHintTimerRef = useRef<number | null>(null);
   const liveScrollTopRef = useRef(0);
   const scrollPersistTimerRef = useRef<number | null>(null);
   const placeStoreRef = useRef<Record<string, PlaceSnapshot>>({});
@@ -299,7 +287,70 @@ export default function App() {
     commitMemory(appendEvent(memoryRef.current, event));
   }
 
+  function activityMeta(meta: CurrentTextMeta) {
+    return {
+      documentId: meta.documentId,
+      page: meta.page,
+      annotationId: meta.annotationId,
+      annotationTitle: meta.annotationTitle,
+      annotationKind: meta.annotationKind,
+      source: meta.source,
+      selection: meta.selection,
+      nearbyText: shortenText(meta.nearbyText, 360),
+      conceptIds: meta.conceptIds,
+      box: meta.box ? { x: Math.round(meta.box.x), y: Math.round(meta.box.y), w: Math.round(meta.box.w), h: Math.round(meta.box.h) } : undefined,
+      boxConfidence: meta.boxAnalysis?.confidence,
+      boxUncertain: meta.boxAnalysis?.uncertain,
+      boxCandidates: meta.boxAnalysis?.candidates,
+    };
+  }
+
+  useEffect(() => {
+    logActivity({
+      kind: "system",
+      surface: "app",
+      action: "app_launch",
+      data: {
+        userAgent: navigator.userAgent,
+        platform: navigator.platform,
+        language: navigator.language,
+        screen: `${window.screen.width}x${window.screen.height}`,
+        viewport: `${window.innerWidth}x${window.innerHeight}`,
+        hasTauri: Boolean(window.__TAURI_INTERNALS__?.invoke),
+      },
+    });
+    const onUnload = () => {
+      logActivity({
+        kind: "system",
+        surface: "app",
+        action: "app_unload",
+        data: {
+          viewport: `${window.innerWidth}x${window.innerHeight}`,
+          documentTitle: document.title,
+        },
+      });
+    };
+    window.addEventListener("beforeunload", onUnload);
+    return () => window.removeEventListener("beforeunload", onUnload);
+  }, []);
+
   function applyDigest(next: Digest, pdfOverride?: string) {
+    logActivity({
+      kind: "system",
+      surface: "app",
+      action: "document_loaded",
+      detail: next.title,
+      data: {
+        documentId: next.id,
+        title: next.title,
+        authors: next.authors,
+        year: next.year,
+        annotations: next.annotations.length,
+        concepts: next.concepts.length,
+        resources: next.annotations.reduce((sum, a) => sum + (a.resources?.length ?? 0), 0),
+        sourceId: next.sourceUrl,
+      },
+    });
     setDigest(next);
     setPdfUrl(pdfOverride ?? next.paperFile ?? DEFAULT_PDF_URL);
     setActiveAnnotationId(null);
@@ -370,7 +421,11 @@ export default function App() {
         if (!isDigest(data)) throw new Error("File is not a Learning Digester digest.");
         if (!cancelled) applyDigest(data);
       } catch (err) {
-        if (!cancelled) setDigestError(err instanceof Error ? err.message : String(err));
+        if (!cancelled) {
+          const message = err instanceof Error ? err.message : String(err);
+          setDigestError(message);
+          logActivity({ kind: "error", surface: "app", action: "digest_load_failed", detail: message });
+        }
       }
     })();
     return () => {
@@ -410,6 +465,32 @@ export default function App() {
     if (!digest || !session) return;
     if (startedSessionRef.current === session.sessionId) return;
     startedSessionRef.current = session.sessionId;
+    setActivitySession(session.sessionId);
+    logActivity({
+      kind: "system",
+      surface: "app",
+      action: "session_start",
+      detail: digest.title,
+      data: {
+        sessionId: session.sessionId,
+        documentId: digest.id,
+        title: digest.title,
+        page: session.currentPage,
+        restoredTurns: session.recentTurns.length,
+        restoredEvents: session.recentEvents.length,
+        recentTurns: session.recentTurns.slice(-12).map((turn) => ({
+          role: turn.role,
+          action: turn.action,
+          page: turn.page,
+          at: turn.at,
+          text: turn.text,
+        })),
+        preferences: memoryRef.current.preferences,
+        conceptSignals: Object.keys(memoryRef.current.conceptSignals).length,
+        facts: memoryRef.current.facts.length,
+        reflections: memoryRef.current.reflections.length,
+      },
+    });
     trackEvent({ type: "session-start", page: session.currentPage });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [digest, session?.sessionId]);
@@ -425,6 +506,13 @@ export default function App() {
       });
       if (prevPageRef.current !== null && prevPageRef.current !== page) {
         trackEvent({ type: "page", page });
+        logActivity({
+          kind: "navigation",
+          surface: "reader",
+          action: "page_view",
+          detail: `p. ${page}`,
+          data: { documentId: digest.id, view: "main", page, numPages },
+        });
       }
     } else {
       const sourceId = `source:${readerView.source.id}`;
@@ -434,6 +522,13 @@ export default function App() {
       });
       if (prevPageRef.current !== null && prevPageRef.current !== page) {
         trackEvent({ type: "page", page, detail: sourceId });
+        logActivity({
+          kind: "navigation",
+          surface: "reader",
+          action: "page_view",
+          detail: `p. ${page}`,
+          data: { documentId: sourceId, view: "source", sourceId: readerView.source.id, page, numPages },
+        });
       }
     }
     prevPageRef.current = page;
@@ -478,13 +573,12 @@ export default function App() {
           showAnnotations,
           sidebarCollapsed,
           sidebarRatio,
-          sidebarWide,
         } satisfies ViewPrefs),
       );
     } catch {
       // View preferences are non-critical.
     }
-  }, [readerZoom, showAnnotations, sidebarCollapsed, sidebarRatio, sidebarWide]);
+  }, [readerZoom, showAnnotations, sidebarCollapsed, sidebarRatio]);
 
   function changeZoom(delta: number, source: "button" | "key" | "wheel" = "button") {
     setReaderZoom((prev) => Math.max(0.5, Math.min(2.2, Math.round((prev + delta) * 100) / 100)));
@@ -514,73 +608,108 @@ export default function App() {
     trackUx("side_hotlink", nextTab);
   }
 
-  function showPanelExpandHint() {
-    if (panelHintSeen()) return;
-    markPanelHintSeen();
-    trackUx("panel_hint_shown");
-    setPanelHintVisible(true);
-    if (panelHintTimerRef.current) window.clearTimeout(panelHintTimerRef.current);
-    panelHintTimerRef.current = window.setTimeout(() => setPanelHintVisible(false), 4500);
+  function focusReader() {
+    if (sidebarCollapsed) return;
+    setSidebarCollapsed(true);
+    trackUx("panel_collapse", "reader_focus");
   }
 
-  function toggleSidebarWide() {
-    if (sidebarCollapsed) {
-      setSidebarCollapsed(false);
-      setSidebarWide(true);
-      trackUx("panel_double_click_expand");
-      return;
-    }
-    setSidebarWide((prev) => {
-      const next = !prev;
-      trackUx(next ? "panel_double_click_expand" : "panel_double_click_restore");
-      return next;
-    });
+  function isReaderChromeTarget(target: EventTarget | null): boolean {
+    const el = target as HTMLElement | null;
+    if (!el?.closest) return false;
+    return Boolean(el.closest("button, input, textarea, select, a, .hl, .box-actions, .context-menu, .reader-tabs, .reader-toolbar"));
   }
+
+  function handleReaderDoubleClick(event: React.MouseEvent<HTMLElement>) {
+    if (isReaderChromeTarget(event.target)) return;
+    focusReader();
+  }
+
+  function handleReaderClick(event: React.MouseEvent<HTMLElement>) {
+    if (event.detail !== 3 || isReaderChromeTarget(event.target)) return;
+    void toggleFullscreen();
+    trackUx("fullscreen", "triple_click");
+  }
+
+  function endResize() {
+    const info = resizingRef.current;
+    if (!info) return;
+    resizingRef.current = null;
+    setIsResizing(false);
+    try {
+      resizerRef.current?.releasePointerCapture(info.pointerId);
+    } catch {
+      // ignore
+    }
+    if (resizeMovedRef.current) {
+      resizeMovedRef.current = false;
+      suppressResizerDblClickRef.current = true;
+      const finalRatio = latestRatioRef.current;
+      trackUx("panel_resize", `${Math.round(finalRatio * 100)}%`);
+      if (finalRatio < 0.34) {
+        smallResizeCountRef.current += 1;
+        trackUx("panel_resize_small", `count=${smallResizeCountRef.current},ratio=${finalRatio}`);
+      }
+    }
+  }
+  endResizeRef.current = endResize;
+
+  useEffect(() => {
+    if (!isResizing) return;
+    const onEnd = () => endResizeRef.current();
+    window.addEventListener("pointerup", onEnd);
+    window.addEventListener("pointercancel", onEnd);
+    window.addEventListener("blur", onEnd);
+    return () => {
+      window.removeEventListener("pointerup", onEnd);
+      window.removeEventListener("pointercancel", onEnd);
+      window.removeEventListener("blur", onEnd);
+    };
+  }, [isResizing]);
 
   function handleResizePointerDown(event: React.PointerEvent<HTMLDivElement>) {
     if (event.button !== 0) return;
     event.preventDefault();
     const rect = workspaceRef.current?.getBoundingClientRect();
     if (!rect) return;
-    resizingRef.current = { left: rect.left, width: rect.width };
+    resizingRef.current = { left: rect.left, width: rect.width, pointerId: event.pointerId };
     resizeMovedRef.current = false;
-    (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+    suppressResizerDblClickRef.current = false;
+    setIsResizing(true);
+    try {
+      (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+    } catch {
+      // ignore
+    }
   }
 
   function handleResizePointerMove(event: React.PointerEvent<HTMLDivElement>) {
     const info = resizingRef.current;
     if (!info || !info.width) return;
-    const raw = (info.left + info.width - event.clientX) / info.width;
-    const minSidebar = Math.min(0.5, 280 / info.width);
-    const minReader = Math.min(0.5, 340 / info.width);
+    const resizerWidth = 8;
+    const minSidebarPx = 260;
+    const minReaderPx = 340;
+    const available = Math.max(1, info.width - resizerWidth);
+    const sidebarPx = info.left + info.width - 4 - event.clientX;
+    const raw = sidebarPx / available;
+    const minSidebar = Math.min(0.5, minSidebarPx / available);
+    const minReader = Math.min(0.5, minReaderPx / available);
     const next = Math.round(Math.max(minSidebar, Math.min(1 - minReader, raw)) * 1000) / 1000;
     resizeMovedRef.current = true;
     latestRatioRef.current = next;
-    if (sidebarWide) {
-      setSidebarWide(false);
-      trackUx("panel_resize_from_wide");
-    }
     setSidebarRatio(next);
   }
 
-  function handleResizePointerUp(event: React.PointerEvent<HTMLDivElement>) {
-    if (!resizingRef.current) return;
-    resizingRef.current = null;
-    try {
-      (event.currentTarget as HTMLElement).releasePointerCapture(event.pointerId);
-    } catch {
-      // ignore
+  function handleResizePointerUp() {
+    endResizeRef.current();
+  }
+
+  function handleResizerDoubleClick() {
+    if (suppressResizerDblClickRef.current) {
+      suppressResizerDblClickRef.current = false;
+      return;
     }
-    if (resizeMovedRef.current) {
-      resizeMovedRef.current = false;
-      const finalRatio = latestRatioRef.current;
-      trackUx("panel_resize", `${Math.round(finalRatio * 100)}%`);
-      if (finalRatio < 0.34) {
-        smallResizeCountRef.current += 1;
-        trackUx("panel_resize_small", `count=${smallResizeCountRef.current},ratio=${finalRatio}`);
-        showPanelExpandHint();
-      }
-    }
+    focusReader();
   }
 
   const handleBreakpoints = useCallback((next: Breakpoint[]) => {
@@ -595,6 +724,13 @@ export default function App() {
     if (!digest) return;
     const bp = breakpoints.find((item) => `__bp-${item.id}` === id || item.id === id);
     if (!bp) return;
+    logActivity({
+      kind: "ui",
+      surface: "reader",
+      action: "breakpoint_click",
+      detail: bp.label,
+      data: { breakpointId: bp.id, nodeId: bp.nodeId, page: bp.page, kind: bp.kind },
+    });
     const promptMeta: CurrentTextMeta = {
       documentId: digest.id,
       documentTitle: digest.title,
@@ -681,6 +817,8 @@ export default function App() {
   useEffect(() => {
     const onWheel = (event: WheelEvent) => {
       if (!(event.ctrlKey || event.metaKey)) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest?.(".tree-viewport")) return;
       event.preventDefault();
       const now = performance.now();
       if (now - wheelZoomTsRef.current < 60) return;
@@ -690,12 +828,6 @@ export default function App() {
     window.addEventListener("wheel", onWheel, { passive: false });
     return () => window.removeEventListener("wheel", onWheel);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  useEffect(() => {
-    return () => {
-      if (panelHintTimerRef.current) window.clearTimeout(panelHintTimerRef.current);
-    };
   }, []);
 
   useEffect(() => {
@@ -714,11 +846,6 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [readerView, page, activeAnnotationId, selectedConceptId, activeMeta, digest, session?.sessionId]);
 
-  const selectedConcept = useMemo(
-    () => digest?.concepts.find((c) => c.id === selectedConceptId) ?? null,
-    [digest, selectedConceptId],
-  );
-
   const memoryPrompt = useMemo(() => {
     if (!digest || !session) return "";
     const labels = Object.fromEntries(digest.concepts.map((c) => [c.id, c.label]));
@@ -726,14 +853,21 @@ export default function App() {
   }, [digest, memory, session]);
 
   function handleSelectAnnotation(id: string, scroll = false) {
+    const annotation = digest?.annotations.find((a) => a.id === id) ?? null;
     if (id === activeAnnotationId && !scroll) {
+      logActivity({
+        kind: "ui",
+        surface: "notes",
+        action: "annotation_unpin",
+        detail: annotation?.title ?? id,
+        data: { annotationId: id, page: annotation?.page },
+      });
       setActiveAnnotationId(null);
       return;
     }
     setActiveAnnotationId(id);
     openSideTab("notes");
     if (scroll) setScrollTarget({ id, nonce: Date.now() });
-    const annotation = digest?.annotations.find((a) => a.id === id);
     if (annotation && digest) {
       trackEvent({
         type: "annotation",
@@ -741,6 +875,21 @@ export default function App() {
         annotationId: annotation.id,
         conceptIds: annotation.concepts,
         text: annotation.title,
+      });
+      logActivity({
+        kind: "ui",
+        surface: "notes",
+        action: "annotation_pin",
+        detail: annotation.title,
+        data: {
+          annotationId: annotation.id,
+          page: annotation.page,
+          kind: annotation.kind,
+          importance: annotation.importance,
+          concepts: annotation.concepts,
+          resources: annotation.resources?.length ?? 0,
+          viaScroll: scroll,
+        },
       });
     }
   }
@@ -771,12 +920,26 @@ export default function App() {
       outcome: correct ? "helped" : "confused",
       detail: question.id,
     });
+    logActivity({
+      kind: "learning",
+      surface: "quiz",
+      action: "quiz_answer",
+      detail: question.question,
+      data: { questionId: question.id, concept: question.concept, selected, correct },
+    });
     commitMemory(signalConcepts(memoryRef.current, [question.concept], correct ? "helped" : "confused"));
   }
 
   function handleOpenCoach(action: CoachAction, meta: CurrentTextMeta, query = "", autoSend = true) {
     setActiveMeta(meta);
     openSideTab("coach");
+    logActivity({
+      kind: "ui",
+      surface: "coach",
+      action: "coach_open",
+      detail: query || action,
+      data: { action, autoSend, query, meta: activityMeta(meta) },
+    });
     setCoachRequest({
       nonce: Date.now() + Math.random(),
       action,
@@ -788,6 +951,13 @@ export default function App() {
 
   function handleContextAction(action: string, meta: CurrentTextMeta) {
     setActiveMeta(meta);
+    logActivity({
+      kind: "selection",
+      surface: "reader",
+      action: "context_action",
+      detail: `${action}: ${meta.selection || meta.annotationTitle || `p.${meta.page}`}`,
+      data: { action, meta: activityMeta(meta) },
+    });
     if (meta.selection) {
       trackEvent({
         type: "selection",
@@ -795,6 +965,16 @@ export default function App() {
         annotationId: meta.annotationId,
         conceptIds: meta.conceptIds,
         text: shortenText(meta.selection, 300),
+      });
+      logActivity({
+        kind: "selection",
+        surface: "reader",
+        action: "selection_used",
+        detail: meta.selection,
+        data: {
+          action,
+          ...activityMeta(meta),
+        },
       });
     }
     if (action === "pin") {
@@ -815,6 +995,13 @@ export default function App() {
 
   function handleAskStart(action: CoachAction, meta: CurrentTextMeta, query: string) {
     setActiveMeta(meta);
+    logActivity({
+      kind: "task",
+      surface: "coach",
+      action: "task_start",
+      detail: query || action,
+      data: { action, query, meta: activityMeta(meta) },
+    });
     trackEvent({
       type: "ask",
       page: meta.page,
@@ -834,6 +1021,20 @@ export default function App() {
 
   function handleTurn(turn: ChatTurn) {
     const sess = sessionRef.current;
+    logActivity({
+      kind: "chat",
+      surface: "coach",
+      action: "chat_turn",
+      detail: turn.role === "user" ? turn.text : "assistant response",
+      data: {
+        turnId: turn.id,
+        role: turn.role,
+        text: turn.text,
+        action: turn.action,
+        page: turn.page,
+        metaTag: turn.metaTag,
+      },
+    });
     if (!sess) return;
     commitSession(appendTurn(sess, turn));
   }
@@ -841,6 +1042,13 @@ export default function App() {
   function handleFeedback(outcome: FeedbackOutcome, meta: CurrentTextMeta, answer: string) {
     const sess = sessionRef.current;
     const doc = digest;
+    logActivity({
+      kind: "chat",
+      surface: "coach",
+      action: "chat_feedback",
+      detail: outcome,
+      data: { outcome, answer: shortenText(answer, 600), meta: activityMeta(meta) },
+    });
     if (!sess || !doc) return;
     const event = makeEvent(sess, doc.id, {
       type: "feedback",
@@ -895,6 +1103,13 @@ export default function App() {
       text: path.target,
       detail: `${path.gaps.length} gaps, ${path.steps.length} steps`,
     });
+    logActivity({
+      kind: "task",
+      surface: "tree",
+      action: "path_saved",
+      detail: path.target,
+      data: { pathId: path.id, source: path.source, gaps: path.gaps.length, steps: path.steps.length },
+    });
     setNotice("Track saved");
   }
 
@@ -909,6 +1124,13 @@ export default function App() {
       page,
       text: shortenText(entry.text, 240),
       detail: `${entry.kind}/${entry.outcome}`,
+    });
+    logActivity({
+      kind: "learning",
+      surface: "memory",
+      action: "reflection_saved",
+      detail: entry.text,
+      data: { kind: entry.kind, outcome: entry.outcome, tags: entry.tags },
     });
     setNotice("Reflection saved to long-term memory.");
   }
@@ -928,6 +1150,13 @@ export default function App() {
       text: shortenText(text, 240),
       detail: source,
     });
+    logActivity({
+      kind: "learning",
+      surface: "memory",
+      action: "note_saved",
+      detail: text,
+      data: { page, source, conceptIds: activeMeta?.conceptIds },
+    });
     setNotice("Saved to long-term memory.");
   }
 
@@ -937,6 +1166,7 @@ export default function App() {
       preferences: { ...memoryRef.current.preferences, ...prefs },
       updatedAt: Date.now(),
     });
+    logActivity({ kind: "learning", surface: "memory", action: "preferences_set", data: prefs });
   }
 
   function loadSourceTab(source: SourceLink, force = false): Promise<void> {
@@ -950,9 +1180,10 @@ export default function App() {
       ...prev,
       [id]: { ...(prev[id] ?? { source, loading: false }), source, loading: true, error: undefined },
     }));
+    const startedAt = Date.now();
     const promise = (async () => {
       try {
-        const { blob } = await ensureSourcePdf(source);
+        const { blob, fromCache, savedPath } = await ensureSourcePdf(source);
         if (sourceUrlsRef.current[id]) URL.revokeObjectURL(sourceUrlsRef.current[id]);
         const url = URL.createObjectURL(blob);
         sourceUrlsRef.current[id] = url;
@@ -961,11 +1192,26 @@ export default function App() {
           ...prev,
           [id]: { source, loading: false, pdfUrl: url, digest: digestForSource },
         }));
+        logActivity({
+          kind: "system",
+          surface: "sources",
+          action: "source_cached",
+          detail: source.title,
+          data: { sourceId: id, fromCache, savedPath, bytes: blob.size, durationMs: Date.now() - startedAt },
+        });
       } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
         setSourceTabs((prev) => ({
           ...prev,
-          [id]: { source, loading: false, error: err instanceof Error ? err.message : String(err) },
+          [id]: { source, loading: false, error: message },
         }));
+        logActivity({
+          kind: "error",
+          surface: "sources",
+          action: "source_load_failed",
+          detail: message,
+          data: { sourceId: id, title: source.title, url: source.url, durationMs: Date.now() - startedAt },
+        });
       } finally {
         sourcePromisesRef.current.delete(id);
       }
@@ -1038,6 +1284,21 @@ export default function App() {
     persistPlace(current);
     setReaderHistory((prev) => [...prev.slice(-29), current]);
     const targetPage = jump?.page ?? 1;
+    logActivity({
+      kind: "navigation",
+      surface: "reader",
+      action: "source_open",
+      detail: source.title,
+      data: {
+        sourceId: source.id,
+        title: source.title,
+        kind: source.kind,
+        page: targetPage,
+        quote: jump?.quote,
+        label: jump?.label,
+        from: readerView.kind === "main" ? "main" : `source:${readerView.source.id}`,
+      },
+    });
     if (source.kind === "main" || source.id === MAIN_SOURCE_ID) {
       setReaderView({ kind: "main" });
       setPage(targetPage);
@@ -1065,6 +1326,13 @@ export default function App() {
 
   function switchReaderView(view: ReaderView) {
     if (readerViewKey(view) === readerViewKey(readerView)) return;
+    logActivity({
+      kind: "navigation",
+      surface: "reader",
+      action: "tab_switch",
+      detail: readerViewKey(view),
+      data: { to: readerViewKey(view), from: readerViewKey(readerView) },
+    });
     const current = capturePlace();
     tabPlacesRef.current[readerViewKey(readerView)] = current;
     persistPlace(current);
@@ -1098,11 +1366,18 @@ export default function App() {
   function handleGoBack() {
     if (!readerHistory.length) return;
     const prev = readerHistory[readerHistory.length - 1];
+    logActivity({
+      kind: "navigation",
+      surface: "reader",
+      action: "reader_back",
+      data: { to: readerViewKey(prev.view), page: prev.page },
+    });
     setReaderHistory((history) => history.slice(0, -1));
     applyPlace(prev);
   }
 
   function handleCloseSourceTab(id: string) {
+    logActivity({ kind: "navigation", surface: "reader", action: "source_tab_close", data: { sourceId: id } });
     setOpenSourceIds((prev) => prev.filter((item) => item !== id));
     setSourceTabs((prev) => {
       const next = { ...prev };
@@ -1131,6 +1406,13 @@ export default function App() {
 
   function handleCompleteNode(info: { treeId: string; nodeId: string; label: string; points: number }) {
     const result = awardCompletedNode(memoryRef.current, info);
+    logActivity({
+      kind: "learning",
+      surface: "tree",
+      action: "node_complete",
+      detail: info.label,
+      data: { treeId: info.treeId, nodeId: info.nodeId, points: info.points, awarded: result.awarded },
+    });
     if (!result.awarded) return;
     commitMemory(result.memory);
     trackEvent({
@@ -1149,6 +1431,12 @@ export default function App() {
       correct: info.correct,
       points: info.points,
     });
+    logActivity({
+      kind: "learning",
+      surface: "tree",
+      action: "paper_quiz_answer",
+      data: { key: info.key, difficulty: info.difficulty, correct: info.correct, points: info.points, awarded: result.awarded },
+    });
     commitMemory(result.memory);
     trackEvent({
       type: "answer",
@@ -1164,16 +1452,20 @@ export default function App() {
     try {
       const data: unknown = JSON.parse(await file.text());
       if (!isDigest(data)) throw new Error("Missing required fields (id, title, annotations, concepts, …).");
+      logActivity({ kind: "system", surface: "app", action: "digest_import", detail: file.name, data: { size: file.size } });
       applyDigest(data, pdfUrl || data.paperFile || DEFAULT_PDF_URL);
       setNotice(
         `Loaded digest "${data.title}". If the marks do not line up, use Open PDF to load the matching paper.`,
       );
     } catch (err) {
-      setNotice(`Could not load digest: ${err instanceof Error ? err.message : String(err)}`);
+      const message = err instanceof Error ? err.message : String(err);
+      logActivity({ kind: "error", surface: "app", action: "digest_import_failed", detail: message, data: { fileName: file.name } });
+      setNotice(`Could not load digest: ${message}`);
     }
   }
 
   function handlePdfFile(file: File) {
+    logActivity({ kind: "system", surface: "app", action: "pdf_import", detail: file.name, data: { size: file.size } });
     if (objectUrlRef.current) URL.revokeObjectURL(objectUrlRef.current);
     const url = URL.createObjectURL(file);
     objectUrlRef.current = url;
@@ -1187,6 +1479,18 @@ export default function App() {
     saveLlmSettings(next);
     setLlmSettings(next);
     setSettingsOpen(false);
+    logActivity({
+      kind: "system",
+      surface: "settings",
+      action: "settings_saved",
+      data: {
+        provider: next.provider,
+        model: next.model,
+        baseUrl: next.baseUrl,
+        hasInlineKey: Boolean(next.apiKey.trim()),
+        keyConfigured: canCallModel(next, serverStatus),
+      },
+    });
     setNotice(
       canCallModel(next, serverStatus)
         ? `Model settings saved locally: ${next.provider === "deepseek" ? "DeepSeek" : "OpenRouter"} · ${next.model}`
@@ -1224,11 +1528,10 @@ export default function App() {
   const sourceLoading = readerView.kind === "source" && !currentSourceTab?.pdfUrl && !currentSourceTab?.error;
   const sourceError = readerView.kind === "source" ? currentSourceTab?.error : undefined;
   const keyMissing = !canCallModel(llmSettings, serverStatus);
-  const effectiveSidebarRatio = sidebarWide ? Math.max(0.68, sidebarRatio) : sidebarRatio;
   const workspaceStyle = sidebarCollapsed
     ? { gridTemplateColumns: "minmax(0, 1fr)" }
     : {
-        gridTemplateColumns: `minmax(0, ${(1 - effectiveSidebarRatio).toFixed(3)}fr) 8px minmax(280px, ${effectiveSidebarRatio.toFixed(3)}fr)`,
+        gridTemplateColumns: `minmax(0, 1fr) 8px clamp(260px, ${(sidebarRatio * 100).toFixed(2)}%, calc(100% - 348px))`,
       };
 
   return (
@@ -1258,19 +1561,13 @@ export default function App() {
           </button>
           <button
             type="button"
-            className={`icon-btn${sidebarCollapsed ? "" : " is-on"}`}
-            title={sidebarCollapsed ? "Open side panel" : "Collapse side panel"}
-            aria-label={sidebarCollapsed ? "Open side panel" : "Collapse side panel"}
-            onClick={toggleSidebar}
-          >
-            {sidebarCollapsed ? <ChevronsLeft size={18} /> : <ChevronsRight size={18} />}
-          </button>
-          <button
-            type="button"
             className="icon-btn settings-btn"
             title="Settings"
             aria-label="Settings"
-            onClick={() => setSettingsOpen(true)}
+            onClick={() => {
+              logActivity({ kind: "ui", surface: "settings", action: "settings_open", data: { source: "topbar" } });
+              setSettingsOpen(true);
+            }}
           >
             <Settings size={17} />
             {keyMissing && <span className="key-dot" title="No model key saved yet" />}
@@ -1287,38 +1584,17 @@ export default function App() {
         </div>
       )}
 
-      {panelHintVisible && (
-        <div className="hint-flash" role="status">
-          <span>Double-click the panel to expand it</span>
-          <button
-            type="button"
-            className="hint-flash-close"
-            aria-label="Dismiss hint"
-            onClick={() => setPanelHintVisible(false)}
-          >
-            <X size={13} />
-          </button>
-        </div>
-      )}
-
       <div
         ref={workspaceRef}
-        className={`workspace${sidebarCollapsed ? " is-side-collapsed" : ""}`}
+        className={`workspace${sidebarCollapsed ? " is-side-collapsed" : ""}${isResizing ? " is-resizing" : ""}`}
         style={workspaceStyle}
       >
-        <main className="reader-pane">
+        <main
+          className="reader-pane"
+          onDoubleClick={handleReaderDoubleClick}
+          onClick={handleReaderClick}
+        >
           <div className="reader-toolbar">
-            <div className="reader-toolbar-left">
-              {selectedConcept ? (
-                <button type="button" className="filter-pill" onClick={() => handleSelectConcept(null)}>
-                  <Filter size={12} />
-                  {selectedConcept.label}
-                  <X size={12} />
-                </button>
-              ) : (
-                <span className="reader-hint">Drag a box · right-click actions</span>
-              )}
-            </div>
             <div className="reader-toolbar-right">
               <button
                 type="button"
@@ -1390,13 +1666,6 @@ export default function App() {
             })}
           </div>
 
-          <div className="current-meta-bar" aria-live="polite">
-            <span className="current-meta-icon"><Tag size={12} /></span>
-            <code className="current-meta-text" title={metaTagText(activeMeta)}>
-              {compactMetaText(activeMeta)}
-            </code>
-          </div>
-
           {sourceLoading && (
             <div className="reader-loading">
               <div className="spinner" aria-hidden="true" />
@@ -1441,6 +1710,7 @@ export default function App() {
 
         {!sidebarCollapsed && (
           <div
+            ref={resizerRef}
             className="pane-resizer"
             role="separator"
             aria-orientation="vertical"
@@ -1449,10 +1719,23 @@ export default function App() {
             onPointerMove={handleResizePointerMove}
             onPointerUp={handleResizePointerUp}
             onPointerCancel={handleResizePointerUp}
-            onDoubleClick={toggleSidebarWide}
+            onLostPointerCapture={handleResizePointerUp}
+            onDoubleClick={handleResizerDoubleClick}
           >
             <span className="pane-resizer-grip" />
           </div>
+        )}
+
+        {sidebarCollapsed && (
+          <button
+            type="button"
+            className="side-reveal-btn"
+            title="Open side panel"
+            aria-label="Open side panel"
+            onClick={toggleSidebar}
+          >
+            <ChevronsLeft size={17} />
+          </button>
         )}
 
         <SidePanel
@@ -1476,7 +1759,10 @@ export default function App() {
           onSelectConcept={handleSelectConcept}
           onAnswer={handleAnswer}
           onResetQuiz={() => setProgress((prev) => resetAnswers(prev))}
-          onOpenSettings={() => setSettingsOpen(true)}
+          onOpenSettings={() => {
+            logActivity({ kind: "ui", surface: "settings", action: "settings_open", data: { source: "sidebar" } });
+            setSettingsOpen(true);
+          }}
           onAskStart={handleAskStart}
           onTurn={handleTurn}
           onFeedback={handleFeedback}
@@ -1489,7 +1775,7 @@ export default function App() {
           onCompleteNode={handleCompleteNode}
           onQuizResult={handleQuizResult}
           onBreakpoints={handleBreakpoints}
-          onExpand={toggleSidebarWide}
+          onCollapse={toggleSidebar}
         />
       </div>
 

@@ -213,15 +213,15 @@ export type CoachAction =
   | "context";
 
 const ACTION_INSTRUCTIONS: Record<CoachAction, string> = {
-  ask: "Answer the reader's question directly and precisely.",
-  explain: "Explain the highlighted passage in plain language, with one concrete analogy or example.",
-  example: "Give one concrete worked example or tiny numeric intuition that makes this passage click.",
-  define: "Define the key terms in this passage in context. Distinguish what the paper means from general usage.",
-  summary: "Summarize this passage in 2-3 tight sentences and state why it matters in the paper's argument.",
+  ask: "Answer the reader's question directly and precisely. If they ask about selected text, answer that exact thing.",
+  explain: "Explain the selected text itself in plain language, with one concrete example or intuition. If only a term or number is selected, define that exact term or number in this paper's context.",
+  example: "Give one concrete worked example or tiny numeric intuition that makes the selected text click.",
+  define: "Define the selected term in this paper's context. Distinguish what the paper means from general usage.",
+  summary: "Summarize the selected passage in 2-3 tight sentences and state why it matters in the paper's argument.",
   prereq: "Identify any missing prerequisites and explain the smallest next step the reader needs before this becomes clear.",
-  quiz: "Ask one short retrieval question about this passage, wait for the reader, and do not reveal the answer yet.",
-  confused: "The reader is stuck. Diagnose the most likely missing prerequisite, explain it from the ground up, then reconnect to the passage.",
-  context: "Zoom out: explain the role this passage plays in the surrounding argument and what the reader should notice next.",
+  quiz: "Ask one short retrieval question about the selected text, wait for the reader, and do not reveal the answer yet.",
+  confused: "The reader is stuck. Diagnose the most likely missing prerequisite, explain it from the ground up, then reconnect to the selected text.",
+  context: "Zoom out: explain the role the selected text plays in the surrounding argument and what the reader should notice next.",
 };
 
 export interface AskCoachInput {
@@ -239,25 +239,40 @@ export async function askCoach(
   serverStatus?: ServerKeyStatus,
 ): Promise<string> {
   const { digest, meta, action, query, memoryPrompt, annotation } = input;
+  const hasSelection = Boolean(meta.selection.trim());
   const system = [
-    "You are Learning Digester's live reading coach: precise, concrete, adaptive, and never a blocker.",
-    "Ground claims in the supplied passage or metadata; label inferences as inference and never invent numbers or citations.",
-    "If the reader appears to lack a prerequisite, say so briefly and offer the smallest bridge or learning path; never refuse or stall the reader.",
-    "Encourage the reader to work things out: offer one pivotal question, exercise, or discussion prompt when they seem comfortable, but do not force it or withhold the explanation.",
-    "Use the memory notes only to adapt depth, pacing, and examples; never reveal private notes verbatim unless asked.",
-    "Keep normal answers under 190 words unless the question clearly needs more. Use concise paragraphs or short bullets. No preamble.",
-    memoryPrompt ? `Reader memory:\n${memoryPrompt}` : "Reader memory: none yet.",
+    "You are Learning Digester's reading coach: write a clear, high-signal explanation tailored to this reader and this paper.",
+    "Ground claims in the supplied text or paper metadata; label inferences as inference and never invent numbers, citations, or links.",
+    "If selected text is supplied, that selection is the primary target: explain exactly that text first and directly. Use the surrounding passage only as local context. Do not drift into unrelated notes or the rest of the page.",
+    "Adapt vocabulary, depth, pacing, and examples using Reader memory, preferences, and recent history. Do not reveal private memory verbatim unless asked.",
+    "Write like a skilled explainer: direct answer first, then why it matters, then one concrete intuition or example. Short paragraphs or compact bullets, no preamble, no filler, no restating the question.",
+    "Use plain text only: no markdown symbols, no bold/italic asterisks, no headings, no code fences. Simple dashes are fine for bullets.",
+    "Keep normal answers under 180 words unless the question clearly needs more.",
+    memoryPrompt ? `Reader memory and recent history:\n${memoryPrompt}` : "Reader memory and recent history: none yet.",
   ].join("\n");
   const contextLines = [
     `Document: ${meta.documentTitle || digest.title} (${digest.authors}, ${digest.year})`,
+    `Paper thesis: ${digest.thesis}`,
+    `Paper one-line summary: ${digest.summary.oneLine}`,
     `Meta tag: ${metaTagText(meta)}`,
     `Page: ${meta.page}`,
-    meta.selection ? `Selected text: "${meta.selection}"` : "Selected text: (none; use the context around the pointer)",
-    `Surrounding page text: "${meta.nearbyText}"`,
+    hasSelection
+      ? `PRIMARY TARGET — selected text: "${meta.selection}"`
+      : "Selected text: (none; use the context around the pointer and the reader's question)",
+    `Local context around the selection: "${meta.nearbyText}"`,
   ];
-  if (annotation) {
+  if (meta.boxAnalysis) {
+    if (meta.boxAnalysis.uncertain) {
+      contextLines.push(
+        `Box capture confidence is low (${Math.round(meta.boxAnalysis.confidence * 100)}%). Candidate targets: ${meta.boxAnalysis.candidates.join(", ")}. If the selected text looks fragmented, infer the most likely target from the candidates and local context, and briefly say what you focused on.`,
+      );
+    } else {
+      contextLines.push(`Box capture confidence: ${Math.round(meta.boxAnalysis.confidence * 100)}%`);
+    }
+  }
+  if (annotation && (!hasSelection || meta.selection === annotation.anchor)) {
     contextLines.push(
-      `Nearest margin note [${annotation.kind} / ${annotation.confidence}]: ${annotation.title} — ${annotation.note}`,
+      `Margin note [${annotation.kind} / ${annotation.confidence} / ${annotation.importance}]: ${annotation.title} — ${annotation.note}`,
       `Why it matters: ${annotation.why}`,
     );
   }
@@ -267,12 +282,18 @@ export async function askCoach(
   }
   contextLines.push(`Action: ${action} — ${ACTION_INSTRUCTIONS[action]}`);
   contextLines.push(
-    `Reader's question: ${query.trim() || (action === "ask" ? "What is going on here?" : "Use your judgment from the action.")}`,
+    `Reader's request: ${query.trim() || (action === "ask" ? "What is going on here?" : "Carry out the action on the primary target.")}`,
   );
-  return chatCompletion(settings, [
+  const raw = await chatCompletion(settings, [
     { role: "system", content: system },
     { role: "user", content: contextLines.join("\n") },
   ], { maxTokens: 760, temperature: 0.25 }, serverStatus);
+  return raw
+    .replace(/\*\*(.*?)\*\*/g, "$1")
+    .replace(/__(.*?)__/g, "$1")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/^#{1,6}\s+/gm, "")
+    .trim();
 }
 
 export async function explainAnnotation(

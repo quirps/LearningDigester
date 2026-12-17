@@ -5,6 +5,7 @@ import {
   ArrowRight,
   ArrowUp,
   CheckCircle2,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Download,
@@ -35,10 +36,12 @@ import type { LongTermMemory } from "../lib/memory";
 import {
   ensureSourcePdf,
   getSourceById,
+  mainSourceForDigest,
   MAIN_SOURCE_ID,
   resolveConceptSource,
   type SourceLink,
 } from "../lib/sources";
+import { logActivity } from "../lib/activity";
 
 interface PrerequisiteTreeProps {
   path: LearningPath;
@@ -153,7 +156,8 @@ function slugify(value: string): string {
 function buildTree(path: LearningPath, digest: Digest, memory: LongTermMemory): TreeGraph {
   const nodes: Record<string, TreeNode> = {};
   const rootId = "target";
-  const targetSource = resolveConceptSource(path.target, digest);
+  const isDigestObjective = path.target.trim().toLowerCase() === digest.title.trim().toLowerCase();
+  const targetSource = isDigestObjective ? mainSourceForDigest(digest) : resolveConceptSource(path.target, digest);
   const targetDifficulty = inferDifficulty(path.target, "target");
   nodes[rootId] = {
     id: rootId,
@@ -326,23 +330,56 @@ function buildTree(path: LearningPath, digest: Digest, memory: LongTermMemory): 
 
 function defaultPositions(tree: TreeGraph): PosMap {
   const positions: PosMap = {};
-  let cursorY = 44;
-  const assign = (id: string, depth: number): number => {
+  const rowGap = 46;
+  const colGap = 36;
+  const widths: Record<string, number> = {};
+  const rowHeights: number[] = [];
+
+  const measure = (id: string, depth: number): number => {
     const node = tree.nodes[id];
     const dim = nodeDims(node.kind);
+    rowHeights[depth] = Math.max(rowHeights[depth] ?? 0, dim.h);
     if (!node.childrenIds.length) {
-      const y = cursorY;
-      cursorY += dim.h + 42;
-      positions[id] = { x: 40 + depth * 288, y };
-      return y + dim.h / 2;
+      widths[id] = dim.w;
+      return dim.w;
     }
-    const childCenters = node.childrenIds.map((childId) => assign(childId, depth + 1));
-    const center = (childCenters[0] + childCenters[childCenters.length - 1]) / 2;
-    const y = Math.max(28, center - dim.h / 2);
-    positions[id] = { x: 40 + depth * 288, y };
-    return y + dim.h / 2;
+    let total = 0;
+    node.childrenIds.forEach((childId, index) => {
+      total += measure(childId, depth + 1) + (index ? colGap : 0);
+    });
+    widths[id] = Math.max(dim.w, total);
+    return widths[id];
   };
-  assign(tree.rootId, 0);
+  measure(tree.rootId, 0);
+
+  const rowTops: number[] = [];
+  let cursorY = 0;
+  rowHeights.forEach((height, depth) => {
+    rowTops[depth] = cursorY;
+    cursorY += height + rowGap;
+  });
+
+  const assign = (id: string, depth: number, left: number) => {
+    const node = tree.nodes[id];
+    const dim = nodeDims(node.kind);
+    const width = widths[id] ?? dim.w;
+    const rowH = rowHeights[depth] ?? dim.h;
+    positions[id] = {
+      x: left + (width - dim.w) / 2,
+      y: rowTops[depth] + (rowH - dim.h) / 2,
+    };
+    if (!node.childrenIds.length) return;
+    const childrenWidth = node.childrenIds.reduce(
+      (sum, childId) => sum + (widths[childId] ?? 0),
+      0,
+    ) + colGap * (node.childrenIds.length - 1);
+    let cursorX = left + (width - childrenWidth) / 2;
+    node.childrenIds.forEach((childId) => {
+      assign(childId, depth + 1, cursorX);
+      cursorX += (widths[childId] ?? 0) + colGap;
+    });
+  };
+  assign(tree.rootId, 0, 0);
   return positions;
 }
 
@@ -460,8 +497,15 @@ export function PrerequisiteTree({
   const initializedKey = useRef<string>("");
   const [positions, setPositions] = useState<PosMap>({});
   const [focusedId, setFocusedId] = useState("target");
+  const [collapsedIds, setCollapsedIds] = useState<Set<string>>(new Set());
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [zoom, setZoom] = useState(1);
+  const zoomRef = useRef(zoom);
+  const viewPanRef = useRef(pan);
+  const fitContentRef = useRef<{ tree: TreeGraph; positions: PosMap }>({
+    tree: { rootId: "target", nodes: {}, order: [] },
+    positions: {},
+  });
   const [expanded, setExpanded] = useState(false);
   const [sourceStatus, setSourceStatus] = useState<Record<string, "loading" | "cached" | "error">>({});
   const [treeError, setTreeError] = useState("");
@@ -483,11 +527,62 @@ export function PrerequisiteTree({
     moved: boolean;
   } | null>(null);
   const panRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null);
+  const lastTreeZoomLogRef = useRef(0);
 
   const tree = useMemo(
     () => buildTree(currentPath, digest, memory),
     [currentPath, digest, memory.rewards.completed],
   );
+  fitContentRef.current = { tree, positions };
+  const descendantCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    const count = (id: string): number => {
+      const node = tree.nodes[id];
+      if (!node) return 0;
+      const total = node.childrenIds.reduce((sum, childId) => sum + 1 + count(childId), 0);
+      counts[id] = total;
+      return total;
+    };
+    count(tree.rootId);
+    return counts;
+  }, [tree]);
+  const visibleIds = useMemo(() => {
+    const visible = new Set<string>();
+    const walk = (id: string) => {
+      if (visible.has(id)) return;
+      const node = tree.nodes[id];
+      if (!node) return;
+      visible.add(id);
+      if (collapsedIds.has(id)) return;
+      node.childrenIds.forEach(walk);
+    };
+    walk(tree.rootId);
+    return visible;
+  }, [tree, collapsedIds]);
+
+  function toggleCollapsed(id: string) {
+    const node = tree.nodes[id];
+    const willCollapse = !collapsedIds.has(id);
+    logActivity({
+      kind: "ui",
+      surface: "tree",
+      action: "tree_subnodes_toggle",
+      detail: node?.label ?? id,
+      data: { treeId: currentPath.id, nodeId: id, collapsed: willCollapse, subCount: descendantCounts[id] ?? 0 },
+    });
+    setCollapsedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+  useEffect(() => {
+    zoomRef.current = zoom;
+  }, [zoom]);
+  useEffect(() => {
+    viewPanRef.current = pan;
+  }, [pan]);
   const canvasSize = useMemo(() => {
     let maxX = 0;
     let maxY = 0;
@@ -522,8 +617,8 @@ export function PrerequisiteTree({
           const pDim = nodeDims(parentNode.kind);
           const dim = nodeDims(node.kind);
           next[id] = {
-            x: Math.min(canvasSizeRef.current.w - dim.w - 8, parentPos.x + pDim.w + 28),
-            y: Math.min(canvasSizeRef.current.h - dim.h - 8, parentPos.y + 16),
+            x: Math.max(8, Math.min(canvasSizeRef.current.w - dim.w - 8, parentPos.x + (pDim.w - dim.w) / 2)),
+            y: Math.max(8, Math.min(canvasSizeRef.current.h - dim.h - 8, parentPos.y + pDim.h + 22)),
           };
         } else {
           next[id] = fallback[id] ?? { x: 40, y: 40 };
@@ -538,10 +633,35 @@ export function PrerequisiteTree({
     if (!viewport) return;
     const vw = viewport.clientWidth || 360;
     const vh = viewport.clientHeight || 340;
-    const { w, h } = canvasSizeRef.current;
-    const nextZoom = Math.max(0.32, Math.min(1.05, Math.min((vw - 14) / w, (vh - 14) / h)));
+    const { tree: fitTree, positions: fitPositions } = fitContentRef.current;
+    let minX = Number.POSITIVE_INFINITY;
+    let minY = Number.POSITIVE_INFINITY;
+    let maxX = Number.NEGATIVE_INFINITY;
+    let maxY = Number.NEGATIVE_INFINITY;
+    for (const [id, pos] of Object.entries(fitPositions)) {
+      const node = fitTree.nodes[id];
+      if (!node) continue;
+      const dim = nodeDims(node.kind);
+      minX = Math.min(minX, pos.x);
+      minY = Math.min(minY, pos.y);
+      maxX = Math.max(maxX, pos.x + dim.w);
+      maxY = Math.max(maxY, pos.y + dim.h);
+    }
+    if (!Number.isFinite(minX) || !Number.isFinite(minY)) {
+      const { w, h } = canvasSizeRef.current;
+      const fallbackZoom = Math.max(0.32, Math.min(1.8, Math.min((vw - 28) / w, (vh - 28) / h)));
+      setZoom(fallbackZoom);
+      setPan({ x: (vw - w * fallbackZoom) / 2, y: (vh - h * fallbackZoom) / 2 });
+      return;
+    }
+    const contentW = Math.max(40, maxX - minX);
+    const contentH = Math.max(40, maxY - minY);
+    const pad = 16;
+    const nextZoom = Math.max(0.32, Math.min(2.2, Math.min((vw - pad * 2) / contentW, (vh - pad * 2) / contentH)));
+    const centerX = (minX + maxX) / 2;
+    const centerY = (minY + maxY) / 2;
     setZoom(nextZoom);
-    setPan({ x: (vw - w * nextZoom) / 2, y: (vh - h * nextZoom) / 2 });
+    setPan({ x: vw / 2 - centerX * nextZoom, y: vh / 2 - centerY * nextZoom });
   }, []);
 
   const applyTreeState = useCallback(
@@ -551,6 +671,7 @@ export function PrerequisiteTree({
       setCurrentPath(nextPath);
       setPositions(nextPositions ?? loadLayout(nextPath.id, defaultPos));
       setFocusedId(nextFocus ?? "target");
+      setCollapsedIds(new Set());
       window.setTimeout(fitView, 50);
     },
     [digest, fitView, memory],
@@ -600,6 +721,45 @@ export function PrerequisiteTree({
       observer?.disconnect();
     };
   }, [fitView]);
+
+  useEffect(() => {
+    const viewport = viewportRef.current;
+    if (!viewport) return;
+    const onWheel = (event: WheelEvent) => {
+      if (!(event.ctrlKey || event.metaKey)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const rect = viewport.getBoundingClientRect();
+      const cx = event.clientX - rect.left;
+      const cy = event.clientY - rect.top;
+      const currentZoom = zoomRef.current;
+      const currentPan = viewPanRef.current;
+      const factor = Math.exp(-event.deltaY * 0.0015);
+      const nextZoom = Math.max(0.25, Math.min(2.6, currentZoom * factor));
+      if (nextZoom === currentZoom) return;
+      const scale = nextZoom / currentZoom;
+      const nextPan = {
+        x: cx - (cx - currentPan.x) * scale,
+        y: cy - (cy - currentPan.y) * scale,
+      };
+      zoomRef.current = nextZoom;
+      viewPanRef.current = nextPan;
+      setZoom(nextZoom);
+      setPan(nextPan);
+      const now = performance.now();
+      if (now - lastTreeZoomLogRef.current > 500) {
+        lastTreeZoomLogRef.current = now;
+        logActivity({
+          kind: "ui",
+          surface: "tree",
+          action: "tree_zoom_wheel",
+          data: { zoom: Math.round(nextZoom * 1000) / 1000, direction: event.deltaY < 0 ? "in" : "out" },
+        });
+      }
+    };
+    viewport.addEventListener("wheel", onWheel, { passive: false });
+    return () => viewport.removeEventListener("wheel", onWheel);
+  }, []);
 
   // Pre-download every linked source PDF into the local cache/Rust folder.
   useEffect(() => {
@@ -664,16 +824,66 @@ export function PrerequisiteTree({
     const viewport = viewportRef.current;
     if (!pos || !viewport) return;
     const dim = nodeDims(node.kind);
-    const nextZoom = Math.max(0.55, Math.min(1.2, Math.max(zoom, 0.85)));
-    setZoom(nextZoom);
-    setPan({
+    const nextZoom = Math.max(0.25, Math.min(2.6, zoom));
+    zoomRef.current = nextZoom;
+    const nextPan = {
       x: viewport.clientWidth / 2 - (pos.x + dim.w / 2) * nextZoom,
       y: viewport.clientHeight / 2 - (pos.y + dim.h / 2) * nextZoom,
+    };
+    viewPanRef.current = nextPan;
+    setZoom(nextZoom);
+    setPan(nextPan);
+  }
+
+  function stepZoom(delta: number) {
+    const viewport = viewportRef.current;
+    if (!viewport) return;
+    logActivity({
+      kind: "ui",
+      surface: "tree",
+      action: "tree_zoom_button",
+      data: { delta, zoomBefore: Math.round(zoomRef.current * 1000) / 1000 },
     });
+    const cx = (viewport.clientWidth || 360) / 2;
+    const cy = (viewport.clientHeight || 340) / 2;
+    const currentZoom = zoomRef.current;
+    const currentPan = viewPanRef.current;
+    const nextZoom = Math.max(0.25, Math.min(2.6, currentZoom + delta));
+    if (nextZoom === currentZoom) return;
+    const scale = nextZoom / currentZoom;
+    const nextPan = {
+      x: cx - (cx - currentPan.x) * scale,
+      y: cy - (cy - currentPan.y) * scale,
+    };
+    zoomRef.current = nextZoom;
+    viewPanRef.current = nextPan;
+    setZoom(nextZoom);
+    setPan(nextPan);
   }
 
   function openNodeSource(node: TreeNode) {
     focusNode(node.id, false);
+    const isMainRoot = node.kind === "target" && node.label.trim().toLowerCase() === digest.title.trim().toLowerCase();
+    logActivity({
+      kind: "ui",
+      surface: "tree",
+      action: "tree_node_open",
+      detail: node.label,
+      data: {
+        treeId: currentPath.id,
+        nodeId: node.id,
+        label: node.label,
+        kind: node.kind,
+        targetsMainPaper: isMainRoot,
+        sourceId: node.source.id,
+        sourcePage: node.gap?.sourcePage ?? node.step?.sourcePage ?? node.source.page,
+        stackDepth: stack.length,
+      },
+    });
+    if (isMainRoot) {
+      onOpenSource(mainSourceForDigest(digest), { page: 1, label: node.label });
+      return;
+    }
     onOpenSource(node.source, {
       page: node.gap?.sourcePage ?? node.step?.sourcePage ?? node.source.page,
       quote: node.gap?.sourceQuote ?? node.step?.sourceQuote ?? node.source.quote,
@@ -721,6 +931,19 @@ export function PrerequisiteTree({
     }
     if (drag.moved) {
       saveLayout(currentPath.id, positions);
+      const pos = positions[node.id];
+      logActivity({
+        kind: "ui",
+        surface: "tree",
+        action: "tree_node_move",
+        detail: node.label,
+        data: {
+          treeId: currentPath.id,
+          nodeId: node.id,
+          from: { x: Math.round(drag.origX), y: Math.round(drag.origY) },
+          to: pos ? { x: Math.round(pos.x), y: Math.round(pos.y) } : undefined,
+        },
+      });
     } else {
       openNodeSource(node);
     }
@@ -760,6 +983,12 @@ export function PrerequisiteTree({
   function goBackTree() {
     if (!stack.length) return;
     const last = stack[stack.length - 1];
+    logActivity({
+      kind: "navigation",
+      surface: "tree",
+      action: "tree_back",
+      data: { treeId: currentPath.id, backTo: last.path.id, focus: last.focusedId },
+    });
     setStack((prev) => prev.slice(0, -1));
     applyTreeState(last.path, last.positions, last.focusedId);
   }
@@ -781,6 +1010,14 @@ export function PrerequisiteTree({
   async function growSubtree(node: TreeNode) {
     setTreeError("");
     setGrowing(true);
+    const growStartedAt = Date.now();
+    logActivity({
+      kind: "task",
+      surface: "tree",
+      action: "tree_grow_start",
+      detail: node.label,
+      data: { treeId: currentPath.id, nodeId: node.id, usingModel: canCallModel(settings, serverStatus) },
+    });
     try {
       let subtree: LearningPath;
       if (canCallModel(settings, serverStatus)) {
@@ -811,8 +1048,31 @@ export function PrerequisiteTree({
       }
       setStack((prev) => [...prev, { path: currentPath, positions, focusedId }]);
       applyTreeState(subtree);
+      logActivity({
+        kind: "task",
+        surface: "tree",
+        action: "tree_grow_complete",
+        detail: node.label,
+        data: {
+          treeId: currentPath.id,
+          nodeId: node.id,
+          newTreeId: subtree.id,
+          newTarget: subtree.target,
+          gaps: subtree.gaps.length,
+          steps: subtree.steps.length,
+          durationMs: Date.now() - growStartedAt,
+        },
+      });
     } catch (err) {
-      setTreeError(err instanceof Error ? err.message : String(err));
+      const message = err instanceof Error ? err.message : String(err);
+      setTreeError(message);
+      logActivity({
+        kind: "error",
+        surface: "tree",
+        action: "tree_grow_error",
+        detail: message,
+        data: { treeId: currentPath.id, nodeId: node.id, durationMs: Date.now() - growStartedAt },
+      });
     } finally {
       setGrowing(false);
     }
@@ -894,15 +1154,18 @@ export function PrerequisiteTree({
           </h4>
         </div>
         <div className="tree-head-actions">
-          <span className="tree-points" title="Completion points">
-            <Star size={13} /> {memory.rewards.points} pts
-          </span>
           <button
             type="button"
             className="btn btn-ghost btn-sm tree-expand-btn"
-            title={expanded ? "Return to side panel (swap back to text)" : "Blow up tree workspace"}
+            title={expanded ? "Return to side panel" : "Blow up tree"}
             aria-label={expanded ? "Collapse tree" : "Expand tree"}
-            onClick={() => setExpanded((value) => !value)}
+            onClick={() => {
+              setExpanded((value) => {
+                const next = !value;
+                logActivity({ kind: "ui", surface: "tree", action: "tree_workspace_toggle", data: { expanded: next } });
+                return next;
+              });
+            }}
           >
             {expanded ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
             {expanded ? "Side panel" : "Expand"}
@@ -910,41 +1173,28 @@ export function PrerequisiteTree({
         </div>
       </header>
 
-      <div className="tree-breadcrumb">
-        {stack.length > 0 && (
+      {stack.length > 0 && (
+        <div className="tree-breadcrumb">
           <button type="button" className="btn btn-ghost btn-sm" onClick={goBackTree}>
             <ArrowLeft size={13} /> Back
           </button>
-        )}
-        <div className="tree-crumbs">
-          {breadcrumbs.map((crumb, index) => (
-            <span key={`${crumb.id}-${index}`} className="tree-crumb-item">
-              {index > 0 && <ChevronRight size={12} />}
-              <button
-                type="button"
-                className={`tree-crumb${index === breadcrumbs.length - 1 ? " is-current" : ""}`}
-                disabled={index === breadcrumbs.length - 1}
-                onClick={() => jumpToBreadcrumb(index)}
-              >
-                {crumb.target}
-              </button>
-            </span>
-          ))}
+          <div className="tree-crumbs">
+            {breadcrumbs.map((crumb, index) => (
+              <span key={`${crumb.id}-${index}`} className="tree-crumb-item">
+                {index > 0 && <ChevronRight size={12} />}
+                <button
+                  type="button"
+                  className={`tree-crumb${index === breadcrumbs.length - 1 ? " is-current" : ""}`}
+                  disabled={index === breadcrumbs.length - 1}
+                  onClick={() => jumpToBreadcrumb(index)}
+                >
+                  {crumb.target}
+                </button>
+              </span>
+            ))}
+          </div>
         </div>
-      </div>
-
-      <div className="tree-progress-row">
-        <div className="tree-progress-bar" aria-label="Prerequisite completion">
-          <div
-            className="tree-progress-fill"
-            style={{ width: `${prereqNodes.length ? Math.round((completedCount / prereqNodes.length) * 100) : 100}%` }}
-          />
-        </div>
-        <span>
-          {completedCount}/{prereqNodes.length} complete · bonus +{bonusPoints}
-          {allDone ? " · optional challenge ready" : ""}
-        </span>
-      </div>
+      )}
 
       <div
         ref={viewportRef}
@@ -981,7 +1231,7 @@ export function PrerequisiteTree({
             </defs>
             {tree.order.map((id) => {
               const node = tree.nodes[id];
-              if (!node.parentId) return null;
+              if (!node.parentId || !visibleIds.has(id) || !visibleIds.has(node.parentId)) return null;
               const parentNode = tree.nodes[node.parentId];
               const pPos = positions[parentNode.id];
               const cPos = positions[node.id];
@@ -1002,7 +1252,11 @@ export function PrerequisiteTree({
                 y: to.y - (dy / dist) * (cDim.h / 2 + 5),
               };
               const midX = (start.x + end.x) / 2;
-              const path = `M ${start.x} ${start.y} C ${midX} ${start.y}, ${midX} ${end.y}, ${end.x} ${end.y}`;
+              const midY = (start.y + end.y) / 2;
+              const path =
+                Math.abs(dy) >= Math.abs(dx)
+                  ? `M ${start.x} ${start.y} C ${start.x} ${midY}, ${end.x} ${midY}, ${end.x} ${end.y}`
+                  : `M ${start.x} ${start.y} C ${midX} ${start.y}, ${midX} ${end.y}, ${end.x} ${end.y}`;
               const done = isComplete(node);
               return (
                 <path
@@ -1023,11 +1277,12 @@ export function PrerequisiteTree({
           {tree.order.map((id) => {
             const node = tree.nodes[id];
             const pos = positions[id];
-            if (!pos) return null;
+            if (!pos || !visibleIds.has(id)) return null;
             const dim = nodeDims(node.kind);
             const done = isComplete(node);
             const isFocusedNode = focused?.id === id;
-            const status = node.source.kind === "main" ? "local" : sourceStatus[node.source.id] ?? "loading";
+            const subCount = descendantCounts[id] ?? 0;
+            const isCollapsed = collapsedIds.has(id);
             return (
               <div
                 key={id}
@@ -1063,35 +1318,54 @@ export function PrerequisiteTree({
                     {node.kind === "target" ? <Target size={11} /> : node.kind === "step" ? <ListChecks size={11} /> : <GitBranch size={11} />}
                     {node.kind === "target" ? "Target" : node.kind === "step" ? "Practice" : "Prereq"}
                   </span>
-                  {done ? (
-                    <CheckCircle2 size={14} />
-                  ) : node.points > 0 ? (
-                    <span className="tree-node-pts">+{node.points}</span>
-                  ) : null}
+                  <span className="tree-node-top-right">
+                    {subCount > 0 && (
+                      <button
+                        type="button"
+                        className="tree-node-subtoggle"
+                        title={isCollapsed ? `Show ${subCount} subnode${subCount === 1 ? "" : "s"}` : `Hide ${subCount} subnode${subCount === 1 ? "" : "s"}`}
+                        aria-label={isCollapsed ? "Expand subnodes" : "Collapse subnodes"}
+                        onPointerDown={(event) => event.stopPropagation()}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          toggleCollapsed(id);
+                        }}
+                      >
+                        {isCollapsed ? <ChevronRight size={11} /> : <ChevronDown size={11} />}
+                        {subCount}
+                      </button>
+                    )}
+                    {done ? <CheckCircle2 size={14} /> : null}
+                  </span>
                 </div>
                 <strong className="tree-node-label">{node.label}</strong>
-                <span className="tree-node-meta">
-                  <span className={`tree-node-diff diff-${node.difficulty}`}>{node.difficulty}</span>
-                </span>
               </div>
             );
           })}
         </div>
 
         <div className="tree-zoom-controls">
-          <button type="button" className="icon-btn icon-btn-sm" title="Zoom in" onClick={() => setZoom((z) => Math.min(1.8, z + 0.12))}>
+          <button type="button" className="icon-btn icon-btn-sm" title="Zoom in" onClick={() => stepZoom(0.15)}>
             <ZoomIn size={14} />
           </button>
-          <button type="button" className="icon-btn icon-btn-sm" title="Zoom out" onClick={() => setZoom((z) => Math.max(0.3, z - 0.12))}>
+          <button type="button" className="icon-btn icon-btn-sm" title="Zoom out" onClick={() => stepZoom(-0.15)}>
             <ZoomOut size={14} />
           </button>
-          <button type="button" className="icon-btn icon-btn-sm" title="Fit tree" onClick={fitView}>
+          <button
+            type="button"
+            className="icon-btn icon-btn-sm"
+            title="Fit tree"
+            onClick={() => {
+              logActivity({ kind: "ui", surface: "tree", action: "tree_fit", data: { treeId: currentPath.id } });
+              fitView();
+            }}
+          >
             <RotateCcw size={13} />
           </button>
         </div>
       </div>
 
-      <p className="tree-hint">Drag nodes · click a node to open its source · Back restores your place</p>
+      <p className="tree-hint">Drag nodes · Ctrl + scroll to zoom · click a node for source</p>
 
       {treeError && <div className="ask-result ask-error">{treeError}</div>}
 
@@ -1099,17 +1373,8 @@ export function PrerequisiteTree({
         <div className="tree-focus" style={{ borderColor: focused.palette.solid }}>
           <div className="tree-focus-top">
             <h4>{focused.label}</h4>
-            <div className="tree-focus-badges">
-              <span className={`quiz-difficulty diff-${focused.difficulty}`}>{focused.difficulty}</span>
-              {focused.points > 0 && <span className="tree-focus-pts">+{focused.points} pts</span>}
-            </div>
           </div>
-          <div className="tree-schema">
-            <div><span>Takeaway</span><p>{focused.takeaway}</p></div>
-            <div><span>Objective</span><p>{focused.objective}</p></div>
-            {parent && <div><span>Connects</span><p>{focused.connection}</p></div>}
-            <div><span>Try</span><p>{focused.prompt}</p></div>
-          </div>
+          <p className="tree-focus-takeaway">{focused.takeaway}</p>
           <div className="tree-focus-actions">
             {focused.kind !== "target" && (
               <button
@@ -1119,14 +1384,11 @@ export function PrerequisiteTree({
                 onClick={markFocusedComplete}
               >
                 <CheckCircle2 size={14} />
-                {isComplete(focused) ? "Completed" : `Complete (+${focused.points})`}
+                {isComplete(focused) ? "Completed" : "Complete"}
               </button>
             )}
             <button type="button" className="btn btn-ghost btn-sm" onClick={() => openNodeSource(focused)}>
               <ArrowRight size={13} /> Source
-            </button>
-            <button type="button" className="btn btn-ghost btn-sm" disabled={growing} onClick={() => void growSubtree(focused)}>
-              <GitBranch size={13} /> {growing ? "Growing…" : "Grow"}
             </button>
             <button
               type="button"
@@ -1143,7 +1405,7 @@ export function PrerequisiteTree({
         </div>
       )}
 
-      {stack.length === 0 && (
+      {false && (
         <section className={`tree-quiz${allDone ? " is-ready" : ""}`}>
           <header className="tree-quiz-head">
             <div>
@@ -1223,11 +1485,6 @@ export function PrerequisiteTree({
         </section>
       )}
 
-      {stack.length === 0 && !allDone && prereqNodes.length > 0 && (
-        <div className="tree-locked">
-          <HelpCircle size={13} /> No blockers: follow any branch, skip ahead freely, or try the optional challenge whenever it feels useful.
-        </div>
-      )}
     </section>
   );
 }

@@ -109,11 +109,32 @@ function overrideSource(source: SourceLink, overrides: { page?: number; quote?: 
   };
 }
 
+export function mainSourceForDigest(digest: Digest): SourceLink {
+  const file = digest.paperFile || digest.sourceUrl || MAIN_SOURCE.url;
+  return {
+    ...MAIN_SOURCE,
+    id: MAIN_SOURCE_ID,
+    title: digest.title,
+    url: file,
+    filename: file.split("/").pop() || MAIN_SOURCE.filename,
+    kind: "main",
+    authors: digest.authors,
+    year: digest.year,
+    venue: digest.venue,
+    page: 1,
+    quote: undefined,
+    snippet: digest.thesis,
+  };
+}
+
 export function resolveConceptSource(
   conceptLabel: string,
   digest: Digest,
   explicit?: { sourceId?: string; sourceUrl?: string; sourcePage?: number; sourceQuote?: string },
 ): SourceLink {
+  if (conceptLabel.trim().toLowerCase() === digest.title.trim().toLowerCase()) {
+    return mainSourceForDigest(digest);
+  }
   if (explicit?.sourceId) {
     const catalogSource = getSourceById(explicit.sourceId);
     if (catalogSource) {

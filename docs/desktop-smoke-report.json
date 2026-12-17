@@ -16,7 +16,7 @@
         "Coach"
       ],
       "legendCount": 0,
-      "metaText": "p. 1 · \"We propose a new simple network architecture, the Transformer, based solely on attentio…\"",
+      "metaText": "",
       "breakpoints": 6
     },
     "desktopFullscreen": "ok",
@@ -33,35 +33,56 @@
       "marksOff": 0,
       "marksBack": 75
     },
-    "doubleClickWide": {
-      "sideBefore": 430,
-      "sideWide": 974,
-      "sideRestored": 430
+    "selection": {
+      "meta": "p. 1 · Attention Is All You Need · box 38x9 · region · \"BLEU\"",
+      "actions": "“BLEU” Explain Ask Example"
+    },
+    "doubleClickFocus": {
+      "sideBefore": 432,
+      "dbSideDisplay": "none",
+      "dbReaderWidth": 1440,
+      "sideRestored": 432
     },
     "split": {
-      "sideBefore": 430,
-      "sideAfter": 594,
-      "sideSmall": 341,
-      "ratioStored": 0.238,
-      "hintVisible": 1,
+      "sideBefore": 432,
+      "sideAfter": 599,
+      "sideSmall": 346,
+      "ratioStored": 0.24,
+      "sideRightGap": 0,
       "uxCounters": {
         "zoom_wheel": 2,
         "zoom_key": 1,
         "zoom_reset_key": 1,
         "annotations_toggle": 2,
-        "panel_double_click_expand": 1,
-        "panel_double_click_restore": 1,
+        "panel_collapse": 1,
+        "panel_expand": 1,
         "panel_resize": 2,
-        "panel_resize_small": 1,
-        "panel_hint_shown": 1
-      },
-      "hintSeen": true
+        "panel_resize_small": 1
+      }
     },
     "collapseHotlink": {
+      "panelCollapseIcon": "lucide lucide-chevrons-right",
+      "topbarSideToggles": 0,
       "sideHidden": "none",
       "readerFull": 1440,
+      "revealVisible": true,
+      "collapsedToggleIcon": "lucide lucide-chevrons-left",
       "sideReopened": "flex",
-      "activeTabAfterMark": "Notes"
+      "activeTabAfterMark": "Notes",
+      "noteImportance": 1,
+      "noteResources": 3,
+      "noteAskBoxes": 0
+    },
+    "treeZoom": {
+      "treeScaleBefore": 0.45,
+      "treeScaleZoomed": 0.539,
+      "pdfWidthAfterTreeZoom": 780
+    },
+    "subnodes": {
+      "nodesExpanded": 7,
+      "nodesCollapsed": 1,
+      "nodesReexpanded": 7,
+      "subToggleText": "6"
     },
     "tree": {
       "nodes": 7,
@@ -70,9 +91,60 @@
       "points": 12,
       "rootBefore": "Attention Is All You Need",
       "rootAfter": "Attention Is All You Need",
-      "schema": "TAKEAWAY\n\nA sequence model built only from attention: faster to train, better BLEU, and the architectural ancestor of modern transformers.\n\nOBJECTIVE\n\nUnderstand Attention Is All You Need well enough to explain its centr",
+      "rootClickTab": "Attention Is All You Need",
+      "takeaway": "A sequence model built only from attention: faster to train, better BLEU, and the architectural ancestor of modern transformers.",
       "sourceTab": "Neural Machine Translation by…",
-      "optionalQuiz": 1
+      "focusStyle": {
+        "tag": "DIV",
+        "pointerEvents": "none",
+        "boxShadow": "none"
+      },
+      "optionalQuiz": 0
+    },
+    "activity": {
+      "count": 40,
+      "kinds": [
+        "system",
+        "ux",
+        "ui",
+        "selection",
+        "navigation",
+        "learning"
+      ],
+      "actions": [
+        "app_launch",
+        "document_loaded",
+        "session_start",
+        "app_unload",
+        "zoom_wheel",
+        "zoom_key",
+        "zoom_reset_key",
+        "annotations_toggle",
+        "annotation_hover",
+        "box_capture",
+        "box_clear",
+        "panel_collapse",
+        "panel_expand",
+        "panel_resize",
+        "panel_resize_small",
+        "side_hotlink",
+        "annotation_pin",
+        "tab_change",
+        "tree_zoom_wheel",
+        "tree_fit",
+        "tree_subnodes_toggle",
+        "tree_node_open",
+        "source_open",
+        "source_cached",
+        "node_complete"
+      ],
+      "boxBleu": true,
+      "rootMain": true,
+      "annotationPin": true,
+      "subToggle": true,
+      "panelResize": true,
+      "appLaunch": true,
+      "sessionStart": true
     }
   },
   "consoleErrors": [],

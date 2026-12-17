@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
-import { KeyRound, X } from "lucide-react";
+import { Download, KeyRound, X } from "lucide-react";
 import { PROVIDER_DEFAULTS, type LlmSettings, type Provider, type ServerKeyStatus } from "../lib/llm";
+import { activitySnapshot, exportActivityJson, logActivity } from "../lib/activity";
 
 interface SettingsModalProps {
   settings: LlmSettings;
@@ -37,6 +38,26 @@ export function SettingsModal({ settings, serverStatus, onSave, onClose }: Setti
       apiKey: apiKey.trim(),
       model: model.trim() || PROVIDER_DEFAULTS[provider].model,
       baseUrl: baseUrl.trim() || PROVIDER_DEFAULTS[provider].baseUrl,
+    });
+  };
+
+  const activityCount = activitySnapshot().events.length;
+  const exportLog = () => {
+    const payload = exportActivityJson();
+    const blob = new Blob([payload], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = `learning-digester-activity-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    logActivity({
+      kind: "ui",
+      surface: "settings",
+      action: "activity_export",
+      data: { events: activityCount },
     });
   };
 
@@ -124,6 +145,13 @@ export function SettingsModal({ settings, serverStatus, onSave, onClose }: Setti
                 placeholder={PROVIDER_DEFAULTS[provider].baseUrl}
               />
             </label>
+          </div>
+
+          <div className="activity-export-row">
+            <span>Local activity log · {activityCount} events</span>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={exportLog}>
+              <Download size={13} /> Export JSON
+            </button>
           </div>
 
         </div>

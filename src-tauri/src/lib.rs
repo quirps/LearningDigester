@@ -274,6 +274,28 @@ async fn chat_completion(request: CompletionRequest) -> Result<String, String> {
     Ok(content)
 }
 
+#[tauri::command]
+fn open_external(url: String) -> Result<(), String> {
+    if !url.starts_with("http://") && !url.starts_with("https://") {
+        return Err("Only http(s) links are allowed.".to_string());
+    }
+    if url.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err("Invalid URL.".to_string());
+    }
+    #[cfg(target_os = "windows")]
+    {
+        std::process::Command::new("rundll32.exe")
+            .args(["url.dll,FileProtocolHandler", &url])
+            .spawn()
+            .map_err(|e| format!("Could not open link: {e}"))?;
+        return Ok(());
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        Err("Opening external links is only wired on Windows.".to_string())
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -281,7 +303,8 @@ pub fn run() {
             chat_completion,
             provider_key_status,
             download_source,
-            set_fullscreen
+            set_fullscreen,
+            open_external
         ])
         .setup(|app| {
             if cfg!(debug_assertions) {

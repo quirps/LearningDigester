@@ -151,13 +151,14 @@ Schema:
     "id":"a01","page":1,
     "anchor":"EXACT verbatim contiguous quote from that page",
     "kind":"claim | method | term | result | evidence | caveat | context",
-    "importance": 1,
+    "importance":"critical | high | medium | low",
     "title":"Short specific title",
     "note":"2-3 sentence plain-language explanation",
     "why":"1 sentence on why it matters to understanding the whole document",
     "concepts":["concept-id"],
     "confidence":"from-paper | inference",
-    "prompt":"One self-check question"
+    "prompt":"One self-check question",
+    "resources":[{"title":"Resource title","url":"https://...","note":"why to read this next"}]
   }],
   "figures": [{"id":"fig-1","title":"...","caption":"...","concepts":["concept-id"],"mermaid":"flowchart TD\\n  A[\\"Label\\"] --> B[\\"Label\\"]"}],
   "animations": [{"id":"anim-1","title":"...","caption":"...","kind":"attention-flow","concepts":["concept-id"]}],
@@ -166,7 +167,8 @@ Schema:
 
 Hard rules:
 1. ANCHORS: every annotation.anchor must be copied EXACTLY and CONTIGUOUSLY from the given page text. No ellipses, no paraphrases, no splicing across pages, no markdown emphasis. Prefer 8-25 words. The validator is case-insensitive but whitespace-normalized, so formulas and hyphenated line breaks are risky; choose clean prose spans.
-2. COVERAGE: produce 15-30 annotations in reading order, from first page to last. At least one per page up to 10 pages. Spread kinds: claim, method, term, result, evidence, caveat, context. importance 3 for the handful of must-understand passages, 2 for useful marks, 1 for context.
+2. COVERAGE: produce 15-30 annotations in reading order, from first page to last. At least one per page up to 10 pages. Spread kinds: claim, method, term, result, evidence, caveat, context. importance is a semantic alert enum: "critical" (must understand before continuing), "high" (important to the argument), "medium" (useful support), "low" (optional context). Use critical sparingly for the handful of must-understand passages.
+2b. RESOURCES: resources are optional curated continuation links relevant to that passage. Only include real stable URLs from the SOURCE CATALOG or well-known sources; never invent URLs, DOIs, or citations. Prefer 1-2 links, with a short note on what to read next.
 3. CONCEPTS: 8-12 concepts. ids must be kebab-case and match everywhere. x in 8..92, y in 8..64, laid out left-to-right so edges do not pile up. Every annotation concept must exist in concepts, and every concept should be referenced by at least one annotation or quiz question.
 4. EVIDENCE DISCIPLINE: do not invent numbers. Put model interpretation in note/why with confidence "inference". Flag internal inconsistencies you notice as kind "caveat". If the document does not support a claim, do not state it as fact.
 5. FIGURES: 2-3 figures, each a valid Mermaid flowchart. Use double-quoted labels. Avoid parentheses and special punctuation inside labels. No click directives. No HTML.
@@ -228,6 +230,28 @@ function asStringArray(value) {
   return Array.isArray(value) ? value.filter((v) => typeof v === "string" && v.trim()).map((v) => v.trim()) : [];
 }
 
+function normalizeImportance(value) {
+  if (["critical", "high", "medium", "low"].includes(value)) return value;
+  const numeric = Number(value);
+  if (numeric >= 3) return "critical";
+  if (numeric === 2) return "high";
+  if (numeric === 1) return "low";
+  return "medium";
+}
+
+function normalizeResources(value) {
+  if (!Array.isArray(value)) return undefined;
+  const resources = value
+    .filter((item) => item && typeof item === "object")
+    .map((item) => ({
+      title: asString(item.title),
+      url: asString(item.url),
+      note: asString(item.note) || undefined,
+    }))
+    .filter((item) => item.title && /^https?:\/\//i.test(item.url));
+  return resources.length ? resources : undefined;
+}
+
 function normalizeDigest(raw, { pages, slug, titleHint, paperFile }) {
   const pageNumbers = new Set(pages.map((p) => p.page));
   const byPage = new Map(pages.map((p) => [p.page, normalize(p.text)]));
@@ -241,13 +265,14 @@ function normalizeDigest(raw, { pages, slug, titleHint, paperFile }) {
       page: Number(a.page),
       anchor: asString(a.anchor),
       kind: ["claim", "method", "term", "result", "evidence", "caveat", "context"].includes(a.kind) ? a.kind : "context",
-      importance: [1, 2, 3].includes(Number(a.importance)) ? Number(a.importance) : 2,
+      importance: normalizeImportance(a.importance),
       title: asString(a.title, "Untitled mark"),
       note: asString(a.note),
       why: asString(a.why),
       concepts: asStringArray(a.concepts),
       confidence: a.confidence === "inference" ? "inference" : "from-paper",
       prompt: asString(a.prompt) || undefined,
+      resources: normalizeResources(a.resources),
     }))
     .filter((a) => pageNumbers.has(a.page) && a.anchor.length > 0);
 

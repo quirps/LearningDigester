@@ -1,3 +1,5 @@
+import { logActivity } from "./activity";
+
 export interface UxEvent {
   at: number;
   type: string;
@@ -59,6 +61,12 @@ export function trackUx(type: string, detail?: string): UxState {
     updatedAt: Date.now(),
   };
   save(next);
+  logActivity({
+    kind: "ux",
+    surface: "ui",
+    action: type,
+    detail,
+  });
   return next;
 }
 
